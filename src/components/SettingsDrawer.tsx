@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, Volume2, VolumeX, Keyboard, Activity, RotateCcw } from 'lucide-react';
 import {
   DEFAULT_KEYBINDS,
+  DEFAULT_VISUAL_SETTINGS,
   formatKeyCode,
   type AudioSettings,
   type GameplaySettings,
@@ -189,40 +190,210 @@ export function SettingsDrawer({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-300 font-medium">Lane Width</span>
-                  <span className="font-mono text-slate-300 tabular-nums">{visual.laneWidthPx} px</span>
+              {/* Responsive Auto-Resize */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-xs text-slate-200 font-semibold">Auto-Resize to Device</div>
+                    <div className="text-[11px] text-slate-500">
+                      Fits playfield &amp; HUD to current screen size
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={visual.autoResize}
+                    onClick={() =>
+                      onChangeVisual((v) => ({ ...v, autoResize: !v.autoResize }))
+                    }
+                    className={`w-10 h-5 rounded-full transition-colors relative shrink-0 ${
+                      visual.autoResize ? 'bg-cyan-500' : 'bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+                        visual.autoResize ? 'left-5' : 'left-0.5'
+                      }`}
+                    />
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={48}
-                  max={96}
-                  step={2}
-                  value={visual.laneWidthPx}
-                  onChange={(e) =>
-                    onChangeVisual((v) => ({ ...v, laneWidthPx: Number(e.target.value) }))
-                  }
-                  className="w-full"
-                />
+
+                {visual.autoResize ? (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-300 font-medium">Playfield Scale</span>
+                      <span className="font-mono text-cyan-300 tabular-nums">
+                        {Math.round(visual.playfieldScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={1.4}
+                      step={0.05}
+                      value={visual.playfieldScale}
+                      onChange={(e) =>
+                        onChangeVisual((v) => ({ ...v, playfieldScale: Number(e.target.value) }))
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-300 font-medium">Manual Lane Width</span>
+                      <span className="font-mono text-slate-300 tabular-nums">
+                        {visual.laneWidthPx} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={48}
+                      max={96}
+                      step={2}
+                      value={visual.laneWidthPx}
+                      onChange={(e) =>
+                        onChangeVisual((v) => ({ ...v, laneWidthPx: Number(e.target.value) }))
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-300 font-medium">Receptor Position</span>
-                  <span className="font-mono text-slate-300 tabular-nums">{visual.receptorPositionPct}%</span>
+              {/* Playing Bar Customization */}
+              <div className="space-y-3 pt-3 border-t border-slate-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-cyan-300 uppercase tracking-wider">
+                    Playing Bar
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeVisual((v) => ({
+                        ...v,
+                        autoResize: DEFAULT_VISUAL_SETTINGS.autoResize,
+                        playfieldScale: DEFAULT_VISUAL_SETTINGS.playfieldScale,
+                        laneWidthPx: DEFAULT_VISUAL_SETTINGS.laneWidthPx,
+                        receptorPositionPct: DEFAULT_VISUAL_SETTINGS.receptorPositionPct,
+                        playingBarHeightPx: DEFAULT_VISUAL_SETTINGS.playingBarHeightPx,
+                        playingBarLineThicknessPx: DEFAULT_VISUAL_SETTINGS.playingBarLineThicknessPx,
+                        playingBarOpacity: DEFAULT_VISUAL_SETTINGS.playingBarOpacity,
+                        lanePaddingPx: DEFAULT_VISUAL_SETTINGS.lanePaddingPx,
+                      }))
+                    }
+                    className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-cyan-300 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Layout
+                  </button>
                 </div>
-                <input
-                  type="range"
-                  min={72}
-                  max={92}
-                  step={1}
-                  value={visual.receptorPositionPct}
-                  onChange={(e) =>
-                    onChangeVisual((v) => ({ ...v, receptorPositionPct: Number(e.target.value) }))
-                  }
-                  className="w-full"
-                />
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 font-medium">Bar Position</span>
+                    <span className="font-mono text-cyan-300 tabular-nums">
+                      {Math.round(visual.receptorPositionPct)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={55}
+                    max={95}
+                    step={1}
+                    value={visual.receptorPositionPct}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({ ...v, receptorPositionPct: Number(e.target.value) }))
+                    }
+                    className="w-full"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Tip: drag the ≡ handles on the playfield (double-click to reset to 84%).
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 font-medium">Bar / Note Thickness</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {visual.playingBarHeightPx} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={36}
+                    step={1}
+                    value={visual.playingBarHeightPx}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({ ...v, playingBarHeightPx: Number(e.target.value) }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 font-medium">Hit-Line Thickness</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {visual.playingBarLineThicknessPx} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={8}
+                    step={1}
+                    value={visual.playingBarLineThicknessPx}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({
+                        ...v,
+                        playingBarLineThicknessPx: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 font-medium">Bar Opacity</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {Math.round(visual.playingBarOpacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1.0}
+                    step={0.05}
+                    value={visual.playingBarOpacity}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({ ...v, playingBarOpacity: Number(e.target.value) }))
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 font-medium">Note Side Padding</span>
+                    <span className="font-mono text-slate-300 tabular-nums">
+                      {visual.lanePaddingPx} px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={12}
+                    step={1}
+                    value={visual.lanePaddingPx}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({ ...v, lanePaddingPx: Number(e.target.value) }))
+                    }
+                    className="w-full"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2 pt-3 border-t border-slate-800">

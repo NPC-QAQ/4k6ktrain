@@ -88,9 +88,15 @@ export interface AudioSettings {
 export interface VisualSettings {
   scrollWindowMs: number; // 300 to 1200
   scrollDirection: ScrollDirection;
-  laneWidthPx: number; // 48 to 96
+  autoResize: boolean; // automatically scales playfield to current viewport
+  playfieldScale: number; // 0.6 to 1.4 multiplier when autoResize is enabled
+  laneWidthPx: number; // 48 to 96 manual lane width when autoResize is disabled
   noteStyle: NoteStyle;
-  receptorPositionPct: number; // 72 to 92 (% from top for downscroll, mirrored for upscroll)
+  receptorPositionPct: number; // 55 to 95 (% from top for downscroll, mirrored for upscroll)
+  playingBarHeightPx: number; // 8 to 36 thickness of receptor/playing bar & bar-style notes
+  playingBarLineThicknessPx: number; // 1 to 8 thickness of horizontal judgement hit-line
+  playingBarOpacity: number; // 0.2 to 1.0 opacity of receptor bar / hit-line
+  lanePaddingPx: number; // 0 to 12 horizontal gap between notes and lane borders
   laneCoverMode: LaneCoverMode;
   laneCoverPct: number; // 0 to 60
 }
@@ -226,9 +232,15 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
 export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
   scrollWindowMs: 550,
   scrollDirection: 'downscroll',
+  autoResize: true,
+  playfieldScale: 1.0,
   laneWidthPx: 68,
   noteStyle: 'bars',
   receptorPositionPct: 84,
+  playingBarHeightPx: 18,
+  playingBarLineThicknessPx: 2,
+  playingBarOpacity: 0.9,
+  lanePaddingPx: 5,
   laneCoverMode: 'hidden',
   laneCoverPct: 0,
 };

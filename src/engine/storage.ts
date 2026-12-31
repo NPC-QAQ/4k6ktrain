@@ -34,6 +34,11 @@ export function getDefaultPersistedSettings(): PersistedSettings {
   };
 }
 
+function clampNum(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
 export function loadPersistedSettings(): PersistedSettings {
   const fallback = getDefaultPersistedSettings();
   if (typeof window === 'undefined' || !window.localStorage) return fallback;
@@ -41,6 +46,44 @@ export function loadPersistedSettings(): PersistedSettings {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
+    const rawVisual = (parsed.visual ?? {}) as Partial<PersistedSettings['visual']>;
+    const visual: PersistedSettings['visual'] = {
+      ...fallback.visual,
+      ...rawVisual,
+      autoResize:
+        typeof rawVisual.autoResize === 'boolean'
+          ? rawVisual.autoResize
+          : fallback.visual.autoResize,
+      scrollWindowMs: clampNum(rawVisual.scrollWindowMs, 300, 1200, fallback.visual.scrollWindowMs),
+      playfieldScale: clampNum(rawVisual.playfieldScale, 0.6, 1.4, fallback.visual.playfieldScale),
+      laneWidthPx: clampNum(rawVisual.laneWidthPx, 48, 96, fallback.visual.laneWidthPx),
+      receptorPositionPct: clampNum(
+        rawVisual.receptorPositionPct,
+        55,
+        95,
+        fallback.visual.receptorPositionPct
+      ),
+      playingBarHeightPx: clampNum(
+        rawVisual.playingBarHeightPx,
+        8,
+        36,
+        fallback.visual.playingBarHeightPx
+      ),
+      playingBarLineThicknessPx: clampNum(
+        rawVisual.playingBarLineThicknessPx,
+        1,
+        8,
+        fallback.visual.playingBarLineThicknessPx
+      ),
+      playingBarOpacity: clampNum(
+        rawVisual.playingBarOpacity,
+        0.2,
+        1.0,
+        fallback.visual.playingBarOpacity
+      ),
+      lanePaddingPx: clampNum(rawVisual.lanePaddingPx, 0, 12, fallback.visual.lanePaddingPx),
+      laneCoverPct: clampNum(rawVisual.laneCoverPct, 0, 60, fallback.visual.laneCoverPct),
+    };
     return {
       version: CURRENT_VERSION,
       keybinds: {
@@ -54,7 +97,7 @@ export function loadPersistedSettings(): PersistedSettings {
             : fallback.keybinds['6K'],
       },
       audio: { ...fallback.audio, ...(parsed.audio ?? {}) },
-      visual: { ...fallback.visual, ...(parsed.visual ?? {}) },
+      visual,
       gameplay: { ...fallback.gameplay, ...(parsed.gameplay ?? {}) },
       drillConfig: {
         ...fallback.drillConfig,

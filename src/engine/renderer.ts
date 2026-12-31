@@ -9,6 +9,13 @@ import {
   JUDGEMENT_LABELS,
   type JudgementEngine,
 } from './judgement.ts';
+import { computePlayfieldLayout } from './layout.ts';
+
+export interface PlayfieldBarDragState {
+  showHandles: boolean;
+  hovered: boolean;
+  dragging: boolean;
+}
 
 export interface PlayfieldRenderState {
   songTimeMs: number;
@@ -24,6 +31,7 @@ export interface PlayfieldRenderState {
   progressRatio?: number | null; // 0..1 for timed/ramp drills
   rampLabel?: string | null;
   toastText?: string | null;
+  barDrag?: PlayfieldBarDragState;
   perfNowMs: number;
 }
 
@@ -73,14 +81,11 @@ function drawArrowNote(
   color: string,
   isReceptor = false
 ): void {
-  // Determine arrow rotation angle based on lane position
   let angle = 0;
   if (laneCount === 4) {
-    // 0: left, 1: down, 2: up, 3: right
     const angles = [Math.PI, Math.PI / 2, -Math.PI / 2, 0];
     angle = angles[lane] ?? 0;
   } else {
-    // 6K arrows
     const angles = [Math.PI, -Math.PI * 0.75, Math.PI / 2, -Math.PI / 2, -Math.PI * 0.25, 0];
     angle = angles[lane] ?? 0;
   }
@@ -113,6 +118,33 @@ function drawArrowNote(
   ctx.restore();
 }
 
+function drawDragGrip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  active: boolean
+): void {
+  ctx.save();
+  drawRoundedRect(ctx, cx - 8, cy - 12, 16, 24, 5);
+  ctx.fillStyle = active ? 'rgba(6, 182, 212, 0.32)' : 'rgba(15, 23, 42, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = active ? 'rgba(34, 211, 238, 0.95)' : 'rgba(100, 116, 139, 0.55)';
+  ctx.lineWidth = active ? 1.5 : 1;
+  ctx.stroke();
+
+  // Triple horizontal grip lines (≡)
+  ctx.strokeStyle = active ? '#e0f2fe' : '#94a3b8';
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  for (const dy of [-4, 0, 4]) {
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, cy + dy);
+    ctx.lineTo(cx + 4, cy + dy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -133,12 +165,30 @@ export function renderPlayfield(
     progressRatio,
     rampLabel,
     toastText,
+    barDrag,
     perfNowMs,
   } = state;
 
-  const laneCount = keyMode === '4K' ? 4 : 6;
+  const laneCount: 4 | 6 = keyMode === '4K' ? 4 : 6;
   const laneColors = getLaneColors(keyMode);
   const bindings = keybinds[keyMode];
+  const layout = computePlayfieldLayout({ width, height, laneCount, visual });
+  const {
+    laneWidth,
+    fieldWidth,
+    fieldLeft,
+    fieldRight,
+    isDownscroll,
+    receptorY,
+    scrollSpanPx,
+    noteHeight,
+    notePadX,
+    hitLineThickness,
+    playingBarOpacity,
+    hudLayout,
+    hudScale,
+    topBarHeight,
+  } = layout;
 
   // Clear entire canvas with deep studio dark background
   ctx.fillStyle = '#020617';
@@ -158,20 +208,6 @@ export function renderPlayfield(
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
 
-  // Compute playfield geometry
-  const maxFieldWidth = Math.max(240, width - 48);
-  const rawLaneWidth = visual.laneWidthPx;
-  const laneWidth = Math.min(rawLaneWidth, maxFieldWidth / laneCount);
-  const fieldWidth = laneWidth * laneCount;
-  const fieldLeft = Math.round((width - fieldWidth) / 2);
-  const fieldRight = fieldLeft + fieldWidth;
-
-  const isDownscroll = visual.scrollDirection === 'downscroll';
-  const receptorY = isDownscroll
-    ? Math.round((visual.receptorPositionPct / 100) * height)
-    : Math.round(((100 - visual.receptorPositionPct) / 100) * height);
-
-  const scrollSpanPx = isDownscroll ? receptorY : height - receptorY;
   const scrollWindowMs = Math.max(300, Math.min(1200, visual.scrollWindowMs));
   const timeToY = (targetMs: number): number => {
     const norm = (targetMs - songTimeMs) / scrollWindowMs;
@@ -230,22 +266,35 @@ export function renderPlayfield(
     const grad = isDownscroll
       ? ctx.createLinearGradient(0, receptorY, 0, Math.max(0, receptorY - scrollSpanPx * 0.48))
       : ctx.createLinearGradient(0, receptorY, 0, Math.min(height, receptorY + scrollSpanPx * 0.48));
-    grad.addColorStop(0, color === '#fbbf24' ? 'rgba(251,191,36,0.28)' : color === '#38bdf8' ? 'rgba(56,189,248,0.28)' : 'rgba(226,232,240,0.22)');
+    grad.addColorStop(
+      0,
+      color === '#fbbf24'
+        ? 'rgba(251,191,36,0.28)'
+        : color === '#38bdf8'
+        ? 'rgba(56,189,248,0.28)'
+        : 'rgba(226,232,240,0.22)'
+    );
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(x + 1, 0, laneWidth - 2, height);
   }
 
-  // Receptor line & key receptors
-  const noteHeight = Math.max(14, Math.min(22, Math.round(laneWidth * 0.28)));
-  const notePadX = Math.max(4, Math.round(laneWidth * 0.08));
-
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-  ctx.lineWidth = 2;
+  // Horizontal judgement hit-line across all lanes
+  const isBarHighlighted = Boolean(barDrag?.hovered || barDrag?.dragging);
+  ctx.save();
+  ctx.globalAlpha = isBarHighlighted ? Math.min(1, playingBarOpacity + 0.15) : playingBarOpacity;
+  ctx.strokeStyle = isBarHighlighted ? '#22d3ee' : 'rgba(148, 163, 184, 0.65)';
+  ctx.lineWidth = isBarHighlighted ? Math.max(hitLineThickness, 2.5) : hitLineThickness;
   ctx.beginPath();
   ctx.moveTo(fieldLeft, receptorY);
   ctx.lineTo(fieldRight, receptorY);
   ctx.stroke();
+  ctx.restore();
+
+  // Key receptors
+  const circleRadiusBase = Math.max(10, Math.min(laneWidth * 0.36, Math.max(14, noteHeight * 1.15)));
+  const arrowSizeBase = Math.max(22, Math.min(laneWidth * 0.72, Math.max(28, noteHeight * 2.1)));
+  const keyFontPx = Math.max(10, Math.min(13, Math.round(11 * hudScale)));
 
   for (let lane = 0; lane < laneCount; lane++) {
     const x = fieldLeft + lane * laneWidth;
@@ -260,47 +309,59 @@ export function renderPlayfield(
         receptorY - noteHeight / 2,
         laneWidth - notePadX * 2,
         noteHeight,
-        4
+        Math.min(6, Math.max(3, Math.round(noteHeight * 0.25)))
       );
+      ctx.save();
       ctx.fillStyle = isHeld ? color : 'rgba(30, 41, 59, 0.8)';
-      ctx.globalAlpha = isHeld ? 0.55 : 0.9;
+      ctx.globalAlpha = isHeld ? Math.min(1, Math.max(0.55, playingBarOpacity)) : playingBarOpacity;
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = isHeld ? '#ffffff' : color;
-      ctx.lineWidth = isHeld ? 2.5 : 1.5;
+      ctx.strokeStyle = isHeld ? '#ffffff' : isBarHighlighted ? '#22d3ee' : color;
+      ctx.lineWidth = isHeld ? 2.5 : isBarHighlighted ? 2 : 1.5;
       ctx.stroke();
+      ctx.restore();
     } else if (visual.noteStyle === 'circles') {
-      const r = Math.min(laneWidth * 0.36, 24);
+      ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, receptorY, r, 0, Math.PI * 2);
+      ctx.arc(cx, receptorY, circleRadiusBase, 0, Math.PI * 2);
       ctx.fillStyle = isHeld ? color : 'rgba(30, 41, 59, 0.7)';
-      ctx.globalAlpha = isHeld ? 0.45 : 0.9;
+      ctx.globalAlpha = isHeld ? Math.min(1, Math.max(0.5, playingBarOpacity)) : playingBarOpacity;
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = isHeld ? '#ffffff' : color;
+      ctx.strokeStyle = isHeld ? '#ffffff' : isBarHighlighted ? '#22d3ee' : color;
       ctx.lineWidth = isHeld ? 2.5 : 2;
       ctx.stroke();
+      ctx.restore();
     } else {
-      const sz = Math.min(laneWidth * 0.72, 46);
-      drawArrowNote(ctx, cx, receptorY, sz, lane, laneCount, isHeld ? '#ffffff' : color, !isHeld);
+      ctx.save();
+      ctx.globalAlpha = isHeld ? 1 : playingBarOpacity;
+      drawArrowNote(
+        ctx,
+        cx,
+        receptorY,
+        arrowSizeBase,
+        lane,
+        laneCount,
+        isHeld ? '#ffffff' : isBarHighlighted ? '#22d3ee' : color,
+        !isHeld
+      );
+      ctx.restore();
     }
 
-    // Keybind label near receptor edge
-    const labelY = isDownscroll ? Math.min(height - 14, receptorY + 28) : Math.max(18, receptorY - 26);
-    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+    // Keybind label safely clamped inside viewport
+    ctx.font = `600 ${keyFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isHeld ? '#ffffff' : 'rgba(148, 163, 184, 0.8)';
-    ctx.fillText(formatKeyCode(bindings[lane]), cx, labelY);
+    ctx.fillStyle = isHeld ? '#ffffff' : 'rgba(148, 163, 184, 0.85)';
+    ctx.fillText(formatKeyCode(bindings[lane]), cx, layout.keybindLabelY);
   }
 
-  // Render notes (clipped to playfield height so holds clamp nicely)
+  // Render notes
   const runtimeNotes = judgement.getRuntimeNotes();
+  const tailCapHeight = Math.max(6, Math.min(14, Math.round(noteHeight * 0.45)));
 
   for (const rn of runtimeNotes) {
     const n = rn.note;
+    if (n.lane < 0 || n.lane >= laneCount) continue;
     if (rn.state === 'hit' || rn.state === 'completed') continue;
-    // Skip notes completely outside visible range
     if (n.timeMs > songTimeMs + scrollWindowMs + 180) continue;
     if (n.endTimeMs < songTimeMs - 260 && rn.state !== 'holding') continue;
 
@@ -318,7 +379,7 @@ export function renderPlayfield(
       const bodyTop = Math.min(headY, tailY);
       const bodyBottom = Math.max(headY, tailY);
       const bodyHeight = bodyBottom - bodyTop;
-      const bodyWidth = Math.max(16, (laneWidth - notePadX * 2) * 0.62);
+      const bodyWidth = Math.max(10, (laneWidth - notePadX * 2) * 0.62);
       const bodyX = cx - bodyWidth / 2;
 
       if (bodyHeight > 1) {
@@ -340,7 +401,6 @@ export function renderPlayfield(
         drawRoundedRect(ctx, bodyX, bodyTop, bodyWidth, bodyHeight, 4);
         ctx.fill();
 
-        // Active glow border while holding
         if (isHolding) {
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 2;
@@ -351,10 +411,10 @@ export function renderPlayfield(
         ctx.restore();
       }
 
-      // Tail cap
+      // Tail cap scaled proportionally
       ctx.save();
       ctx.globalAlpha = isDroppedOrMissed ? 0.35 : 0.95;
-      drawRoundedRect(ctx, bodyX - 2, tailY - 4, bodyWidth + 4, 8, 3);
+      drawRoundedRect(ctx, bodyX - 2, tailY - tailCapHeight / 2, bodyWidth + 4, tailCapHeight, 3);
       ctx.fillStyle = isDroppedOrMissed ? '#64748b' : '#f8fafc';
       ctx.fill();
       ctx.restore();
@@ -373,7 +433,7 @@ export function renderPlayfield(
         headY - noteHeight / 2,
         laneWidth - notePadX * 2,
         noteHeight,
-        4
+        Math.min(6, Math.max(3, Math.round(noteHeight * 0.25)))
       );
       ctx.fillStyle = drawColor;
       if (isHolding) {
@@ -383,9 +443,14 @@ export function renderPlayfield(
       ctx.fill();
       // Subtle top highlight stripe
       ctx.fillStyle = 'rgba(255,255,255,0.38)';
-      ctx.fillRect(x + notePadX + 2, headY - noteHeight / 2 + 2, laneWidth - notePadX * 2 - 4, 3);
+      ctx.fillRect(
+        x + notePadX + 2,
+        headY - noteHeight / 2 + 2,
+        Math.max(0, laneWidth - notePadX * 2 - 4),
+        Math.max(2, Math.round(noteHeight * 0.16))
+      );
     } else if (visual.noteStyle === 'circles') {
-      const r = Math.min(laneWidth * 0.35, 23);
+      const r = Math.max(8, circleRadiusBase * 0.96);
       ctx.beginPath();
       ctx.arc(cx, headY, r, 0, Math.PI * 2);
       ctx.fillStyle = drawColor;
@@ -398,12 +463,11 @@ export function renderPlayfield(
       ctx.lineWidth = 2;
       ctx.stroke();
     } else {
-      const sz = Math.min(laneWidth * 0.72, 46);
       if (isHolding) {
         ctx.shadowColor = color;
         ctx.shadowBlur = 16;
       }
-      drawArrowNote(ctx, cx, headY, sz, lane, laneCount, drawColor, false);
+      drawArrowNote(ctx, cx, headY, arrowSizeBase, lane, laneCount, drawColor, false);
     }
     ctx.restore();
   }
@@ -413,7 +477,6 @@ export function renderPlayfield(
     const coverH = Math.round((visual.laneCoverPct / 100) * scrollSpanPx);
     ctx.fillStyle = '#020617';
     if (visual.laneCoverMode === 'sudden') {
-      // Covers incoming note spawn area
       if (isDownscroll) {
         ctx.fillRect(fieldLeft, 0, fieldWidth, coverH);
         ctx.fillStyle = 'rgba(34, 211, 238, 0.5)';
@@ -424,7 +487,6 @@ export function renderPlayfield(
         ctx.fillRect(fieldLeft, height - coverH, fieldWidth, 2);
       }
     } else {
-      // Hidden+: covers near the receptor
       if (isDownscroll) {
         const top = Math.max(0, receptorY - coverH);
         ctx.fillRect(fieldLeft, top, fieldWidth, coverH);
@@ -449,50 +511,87 @@ export function renderPlayfield(
 
   // --- On-Canvas HUD ---
   const centerX = width / 2;
-
-  // Live Accuracy % (top-left of playfield or flanking left)
-  const hudLeftX = fieldLeft > 150 ? fieldLeft - 24 : fieldLeft + 12;
-  const hudLeftAlign: CanvasTextAlign = fieldLeft > 150 ? 'right' : 'left';
-  ctx.textAlign = hudLeftAlign;
-  ctx.textBaseline = 'top';
-  ctx.font = '700 28px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, hudLeftX, 24);
-  ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText('ACCURACY', hudLeftX, 56);
-
-  // Live NPS & BPM (flanking right)
-  const hudRightX = width - fieldRight > 150 ? fieldRight + 24 : fieldRight - 12;
-  const hudRightAlign: CanvasTextAlign = width - fieldRight > 150 ? 'left' : 'right';
-  ctx.textAlign = hudRightAlign;
-  ctx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText(`${Math.round(bpm)}`, hudRightX, 24);
-  ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText(rampLabel ? rampLabel : 'BPM', hudRightX, 52);
-
   const liveNps = judgement.getLiveNps(songTimeMs);
-  ctx.font = '700 20px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillStyle = '#e2e8f0';
-  ctx.fillText(`${liveNps}`, hudRightX, 78);
-  ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
-  ctx.fillStyle = '#64748b';
-  ctx.fillText('LIVE NPS', hudRightX, 102);
 
-  // Combo popup (center upper-middle)
+  if (hudLayout === 'flanked') {
+    const accFont = Math.round(28 * Math.min(1.15, Math.max(0.85, hudScale)));
+    const bpmFont = Math.round(24 * Math.min(1.15, Math.max(0.85, hudScale)));
+    const npsFont = Math.round(20 * Math.min(1.15, Math.max(0.85, hudScale)));
+
+    ctx.textAlign = layout.accAlign;
+    ctx.textBaseline = 'top';
+    ctx.font = `700 ${accFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY);
+    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('ACCURACY', layout.accX, layout.accY + accFont + 4);
+
+    ctx.textAlign = layout.bpmAlign;
+    ctx.font = `700 ${bpmFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`${Math.round(bpm)}`, layout.bpmX, layout.bpmY);
+    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + bpmFont + 4);
+
+    ctx.font = `700 ${npsFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY);
+    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('LIVE NPS', layout.npsX, layout.npsY + npsFont + 4);
+  } else {
+    // Compact top HUD bar above lanes for narrow/tablet viewports
+    ctx.save();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+    ctx.fillRect(0, 0, width, topBarHeight);
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.65)';
+    ctx.fillRect(0, topBarHeight - 1, width, 1);
+
+    const valFont = Math.max(12, Math.round(14 * hudScale));
+    const lblFont = Math.max(9, Math.round(9 * hudScale));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Accuracy
+    ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY - 5);
+    ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('ACC', layout.accX, layout.accY + 10);
+
+    // BPM
+    ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText(`${Math.round(bpm)}`, layout.bpmX, layout.bpmY - 5);
+    ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + 10);
+
+    // NPS
+    ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY - 5);
+    ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.fillStyle = '#64748b';
+    ctx.fillText('NPS', layout.npsX, layout.npsY + 10);
+    ctx.restore();
+  }
+
+  // Combo popup
   const combo = judgement.getCombo();
-  const comboY = isDownscroll ? Math.round(height * 0.36) : Math.round(height * 0.62);
   if (combo > 0) {
     const dtCombo = perfNowMs - judgement.getLastComboChangePerfMs();
     const scale = dtCombo < 90 ? 1 + (1 - dtCombo / 90) * 0.16 : 1;
+    const comboFont = Math.max(28, Math.round(44 * Math.min(1.15, hudScale)));
     ctx.save();
-    ctx.translate(centerX, comboY);
+    ctx.translate(centerX, layout.comboY);
     ctx.scale(scale, scale);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '800 44px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.font = `800 ${comboFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
     ctx.fillText(String(combo), 0, 0);
     ctx.restore();
@@ -505,14 +604,14 @@ export function renderPlayfield(
     if (age < 480) {
       const alpha = Math.max(0, 1 - age / 480);
       const popScale = age < 75 ? 1.18 - (age / 75) * 0.18 : 1;
-      const judgeY = comboY + 42;
+      const judgeFont = Math.max(15, Math.round(20 * Math.min(1.1, hudScale)));
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(centerX, judgeY);
+      ctx.translate(centerX, layout.judgementY);
       ctx.scale(popScale, popScale);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '800 20px ui-sans-serif, system-ui, sans-serif';
+      ctx.font = `800 ${judgeFont}px ui-sans-serif, system-ui, sans-serif`;
       ctx.fillStyle = JUDGEMENT_COLORS[popup.judgement];
       const text = popup.isLnDrop ? 'LN DROP' : JUDGEMENT_LABELS[popup.judgement];
       ctx.fillText(text, 0, 0);
@@ -531,13 +630,12 @@ export function renderPlayfield(
 
   // Live Hit Error Bar (centered at 0 ms: early left cyan, late right orange)
   const windows = judgement.getWindows();
-  const barWidth = Math.min(260, fieldWidth + 20);
-  const barHeight = 8;
-  const barLeft = centerX - barWidth / 2;
-  const barY = isDownscroll ? Math.min(height - 34, receptorY + 48) : Math.max(22, receptorY - 56);
+  const barWidth = layout.errorBarWidth;
+  const barHeight = layout.errorBarHeight;
+  const barLeft = layout.errorBarLeft;
+  const barY = layout.errorBarY;
   const maxErr = windows.bad;
 
-  // Background window bands
   ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
   ctx.fillRect(barLeft, barY, barWidth, barHeight);
 
@@ -550,7 +648,6 @@ export function renderPlayfield(
   drawBand(windows.perfect, 'rgba(251, 191, 36, 0.35)');
   drawBand(windows.marvelous, 'rgba(224, 242, 254, 0.45)');
 
-  // Recent error ticks
   const recentErrors = judgement.getRecentErrors();
   let weightedSum = 0;
   let weightTotal = 0;
@@ -569,11 +666,9 @@ export function renderPlayfield(
     weightTotal += alpha;
   }
 
-  // Center 0ms hairline
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(centerX - 1, barY - 5, 2, barHeight + 10);
 
-  // Moving average marker triangle
   if (weightTotal > 0) {
     const avgErr = weightedSum / weightTotal;
     const mx = centerX + (avgErr / maxErr) * (barWidth / 2);
@@ -589,11 +684,11 @@ export function renderPlayfield(
   // Ramp / speed-up banner
   if (bannerText) {
     ctx.save();
-    ctx.font = '800 18px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = `800 ${Math.max(14, Math.round(18 * hudScale))}px ui-sans-serif, system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const by = Math.round(height * 0.2);
-    const tw = ctx.measureText(bannerText).width + 32;
+    const by = Math.max(layout.topSafeY + 24, Math.round(height * 0.2));
+    const tw = Math.min(width - 24, ctx.measureText(bannerText).width + 32);
     drawRoundedRect(ctx, centerX - tw / 2, by - 18, tw, 36, 10);
     ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
     ctx.fill();
@@ -611,8 +706,8 @@ export function renderPlayfield(
     ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const ty = 28;
-    const tw = ctx.measureText(toastText).width + 20;
+    const ty = layout.topBarHeight > 0 ? layout.topBarHeight + 22 : 28;
+    const tw = Math.min(width - 20, ctx.measureText(toastText).width + 20);
     drawRoundedRect(ctx, centerX - tw / 2, ty - 12, tw, 24, 6);
     ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
     ctx.fill();
@@ -626,22 +721,58 @@ export function renderPlayfield(
 
   // Paused overlay
   if (isPaused) {
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.62)';
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
     ctx.fillRect(0, 0, width, height);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '800 32px ui-sans-serif, system-ui, sans-serif';
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText('PAUSED', centerX, height / 2 - 12);
+    ctx.fillText('PAUSED', centerX, Math.max(layout.topSafeY + 20, height * 0.42) - 12);
     ctx.font = '500 13px ui-sans-serif, system-ui, sans-serif';
     ctx.fillStyle = '#94a3b8';
-    ctx.fillText('Press Esc to Resume · ` to Restart', centerX, height / 2 + 20);
+    ctx.fillText(
+      'Press Esc to Resume · ` to Restart',
+      centerX,
+      Math.max(layout.topSafeY + 52, height * 0.42) + 20
+    );
   } else if (!isPlaying) {
-    // Ready hint overlay when stopped
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '600 13px ui-sans-serif, system-ui, sans-serif';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
-    ctx.fillText('Press Enter or click Start Drill', centerX, Math.round(height * 0.48));
+    ctx.fillText('Press Enter or click Start Drill', centerX, layout.comboY);
+  }
+
+  // Interactive Playing-Bar Drag Handles (drawn on top so always clearly visible)
+  if (barDrag?.showHandles) {
+    const active = barDrag.hovered || barDrag.dragging;
+    const leftHandleX = fieldLeft >= 24 ? fieldLeft - 13 : fieldLeft + 10;
+    const rightHandleX = width - fieldRight >= 24 ? fieldRight + 13 : fieldRight - 10;
+    drawDragGrip(ctx, leftHandleX, receptorY, active);
+    drawDragGrip(ctx, rightHandleX, receptorY, active);
+
+    if (barDrag.dragging) {
+      const pct = Math.round(visual.receptorPositionPct);
+      const label = `Bar Position: ${pct}% · Drag to move`;
+      ctx.save();
+      ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = Math.min(width - 20, ctx.measureText(label).width + 24);
+      const preferAbove = isDownscroll || receptorY > height - 64;
+      const badgeY = Math.max(
+        layout.topSafeY + 14,
+        Math.min(height - 26, preferAbove ? receptorY - Math.max(36, noteHeight + 24) : receptorY + Math.max(36, noteHeight + 24))
+      );
+      drawRoundedRect(ctx, centerX - tw / 2, badgeY - 14, tw, 28, 7);
+      ctx.fillStyle = 'rgba(8, 47, 73, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(label, centerX, badgeY);
+      ctx.restore();
+    }
   }
 }

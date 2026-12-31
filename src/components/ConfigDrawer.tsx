@@ -46,29 +46,41 @@ export function ConfigDrawer({
   const collapsed = !isOpen || isPlaying;
 
   return (
-    <aside
-      className={`relative shrink-0 border-r border-slate-800 bg-slate-900/95 transition-all duration-200 flex flex-col ${
-        collapsed ? 'w-0 border-r-0' : 'w-72'
-      }`}
-    >
-      {/* Toggle tab */}
-      <button
-        type="button"
-        onClick={onToggleOpen}
-        className={`absolute -right-7 top-3 z-20 w-7 h-10 rounded-r-lg border border-l-0 border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 flex items-center justify-center transition-opacity ${
-          isPlaying ? 'opacity-20 hover:opacity-100' : 'opacity-100'
-        }`}
-        aria-label={collapsed ? 'Open drill config sidebar' : 'Collapse drill config sidebar'}
-        title={collapsed ? 'Show Drill Config' : 'Hide Drill Config'}
-      >
-        {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-      </button>
+    <>
+      {/* Dimmed backdrop on <lg viewports when open as overlay drawer */}
+      {!collapsed && (
+        <div
+          className="fixed inset-0 top-12 z-20 bg-slate-950/65 backdrop-blur-[1px] lg:hidden"
+          onClick={onToggleOpen}
+          aria-hidden="true"
+        />
+      )}
 
-      <div
-        className={`flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 ${
-          collapsed ? 'hidden' : 'block'
+      <aside
+        className={`shrink-0 border-r border-slate-800 bg-slate-900/95 transition-all duration-200 flex flex-col ${
+          collapsed
+            ? 'relative w-0 border-r-0'
+            : 'fixed inset-y-0 top-12 left-0 z-30 w-72 max-w-[85vw] shadow-2xl lg:relative lg:top-0 lg:z-10 lg:shadow-none'
         }`}
       >
+        {/* Toggle tab (desktop docked) */}
+        <button
+          type="button"
+          onClick={onToggleOpen}
+          className={`hidden lg:flex absolute -right-7 top-3 z-20 w-7 h-10 rounded-r-lg border border-l-0 border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 items-center justify-center transition-opacity ${
+            isPlaying ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+          }`}
+          aria-label={collapsed ? 'Open drill config sidebar' : 'Collapse drill config sidebar'}
+          title={collapsed ? 'Show Drill Config' : 'Hide Drill Config'}
+        >
+          {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+        </button>
+
+        <div
+          className={`flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 ${
+            collapsed ? 'hidden' : 'block'
+          }`}
+        >
         {/* Training Mode */}
         <div className="space-y-1.5">
           <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -464,7 +476,8 @@ export function ConfigDrawer({
             </div>
           </div>
         </div>
-      </div>
-    </aside>
+        </div>
+      </aside>
+    </>
   );
 }

@@ -7,6 +7,7 @@ import {
   History,
   Activity,
   RotateCcw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { AudioClock } from './engine/audio.ts';
 import { InputManager } from './engine/input.ts';
@@ -58,7 +59,9 @@ export default function App() {
   const [drillConfig, setDrillConfig] = useState<DrillConfig>(initial.drillConfig);
   const [history, setHistory] = useState<DrillHistoryEntry[]>(() => loadDrillHistory());
 
-  const [configOpen, setConfigOpen] = useState(true);
+  const [configOpen, setConfigOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -414,29 +417,40 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Studio Header */}
       <header className="h-12 shrink-0 border-b border-slate-800 bg-slate-900/95 px-4 flex items-center justify-between gap-4 z-30">
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {!isPlaying && (
+            <button
+              type="button"
+              onClick={() => setConfigOpen((o) => !o)}
+              className="lg:hidden flex items-center justify-center p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+              aria-label="Toggle drill config"
+              title="Drill Config"
+            >
+              <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
+            </button>
+          )}
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
             <span className="font-bold text-sm tracking-tight text-white">
               VSRG Trainer
             </span>
           </div>
-          <span className="hidden sm:inline-block h-4 w-px bg-slate-700" />
-          <div className="hidden sm:flex items-center gap-2 text-xs font-mono text-slate-400 truncate">
+          <span className="hidden md:inline-block h-4 w-px bg-slate-700" />
+          <div className="hidden md:flex items-center gap-2 text-xs font-mono text-slate-400 truncate">
             <span className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-semibold">
               {drillConfig.keyMode}
             </span>
             <span className="text-slate-200 font-sans font-medium">
               {getPatternLabel(drillConfig.patternType)}
             </span>
-            <span>·</span>
-            <span>
+            <span className="hidden lg:inline">·</span>
+            <span className="hidden lg:inline">
               {drillConfig.trainingMode === 'ramp'
                 ? `Ramp ${drillConfig.rampStartBpm}→${drillConfig.rampMaxBpm}`
                 : `${drillConfig.bpm} BPM`}
             </span>
-            <span>·</span>
-            <span>1/{drillConfig.subdivision}</span>
+            <span className="hidden lg:inline">·</span>
+            <span className="hidden lg:inline">1/{drillConfig.subdivision}</span>
           </div>
         </div>
 
@@ -531,6 +545,8 @@ export default function App() {
             keyMode={drillConfig.keyMode}
             keybinds={keybinds}
             visual={visual}
+            onChangeVisual={setVisual}
+            modalOpen={anyModalOpen}
             hudRef={hudRef}
           />
         </main>

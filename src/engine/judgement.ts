@@ -163,7 +163,10 @@ export class JudgementEngine {
   }
 
   public setLaneCount(laneCount: 4 | 6): void {
-    this.laneCount = laneCount;
+    if (this.laneCount !== laneCount) {
+      this.laneCount = laneCount;
+      this.reset();
+    }
   }
 
   public getWindows(): TimingWindows {

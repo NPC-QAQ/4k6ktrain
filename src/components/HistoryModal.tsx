@@ -147,7 +147,7 @@ export function HistoryModal({
         </div>
 
         {/* Runs Table */}
-        <div className="flex-1 overflow-y-auto px-6 py-3">
+        <div className="flex-1 overflow-auto px-4 sm:px-6 py-3">
           {filtered.length === 0 ? (
             <div className="py-12 text-center text-sm text-slate-500">
               No completed drills match this filter yet. Finish a drill to track your progress!

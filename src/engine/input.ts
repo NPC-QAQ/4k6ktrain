@@ -184,6 +184,43 @@ export class InputManager {
     return this.heldLanes;
   }
 
+  public triggerVirtualPress(lane: number): void {
+    if (!this.enabled) return;
+    const bindings = this.keybinds[this.keyMode];
+    if (lane < 0 || lane >= bindings.length) return;
+    if (this.heldLanes.has(lane)) return;
+
+    const audioTimeSec = this.audioClock.getRawAudioTimeSec();
+    const songTimeMs = this.audioClock.audioTimeToSongTimeMs(audioTimeSec);
+    this.heldLanes.add(lane);
+
+    this.onLanePress?.({
+      lane,
+      code: bindings[lane] ?? '',
+      audioTimeSec,
+      songTimeMs,
+      type: 'press',
+    });
+  }
+
+  public triggerVirtualRelease(lane: number): void {
+    const bindings = this.keybinds[this.keyMode];
+    if (lane < 0 || lane >= bindings.length) return;
+    if (!this.heldLanes.has(lane)) return;
+
+    const audioTimeSec = this.audioClock.getRawAudioTimeSec();
+    const songTimeMs = this.audioClock.audioTimeToSongTimeMs(audioTimeSec);
+    this.heldLanes.delete(lane);
+
+    this.onLaneRelease?.({
+      lane,
+      code: bindings[lane] ?? '',
+      audioTimeSec,
+      songTimeMs,
+      type: 'release',
+    });
+  }
+
   public releaseAllLanes(): void {
     if (this.heldLanes.size === 0) return;
     const audioTimeSec = this.audioClock.getRawAudioTimeSec();
