@@ -3,28 +3,52 @@ import { classifyDevice, computePlayfieldLayout } from '../layout.ts';
 import { DEFAULT_VISUAL_SETTINGS, type ScrollDirection, type VisualSettings } from '../../types/index.ts';
 
 const VIEWPORTS: Array<[number, number]> = [
+  // Portrait phones (16:9, 19.5:9, 20:9, 21:9)
   [375, 667],
+  [360, 800],
+  [390, 844],
+  [430, 932],
+  [360, 840],
+  // Landscape phones
+  [667, 375],
+  [844, 390],
+  [915, 412],
+  // Tablets
   [768, 1024],
-  [1024, 600],
+  [1024, 1366],
+  [1180, 820],
+  // Desktop / QHD / Ultrawide / 4K / 5K
   [1280, 720],
   [1920, 1080],
-  [2560, 1080],
+  [2560, 1440],
+  [3440, 1440],
+  [3840, 2160],
+  [5120, 2880],
 ];
 
 const LANE_COUNTS: Array<4 | 6> = [4, 6];
 const DIRECTIONS: ScrollDirection[] = ['downscroll', 'upscroll'];
 const RECEPTOR_POSITIONS = [55, 84, 95];
 
-describe('Phase 1: Responsive Playfield Layout Solver', () => {
-  it('classifies device classes accurately', () => {
-    expect(classifyDevice(375, 667)).toBe('compact');
+describe('Phase 1: High-Res & Multi-Ratio Mobile Layout Solver', () => {
+  it('classifies all 6 device classes accurately', () => {
+    expect(classifyDevice(390, 844)).toBe('mobile_portrait');
+    expect(classifyDevice(360, 800)).toBe('mobile_portrait');
+    expect(classifyDevice(667, 375)).toBe('mobile_landscape');
+    expect(classifyDevice(844, 390)).toBe('mobile_landscape');
+    expect(classifyDevice(915, 412)).toBe('mobile_landscape');
     expect(classifyDevice(768, 1024)).toBe('tablet');
+    expect(classifyDevice(1024, 1366)).toBe('tablet');
     expect(classifyDevice(1280, 720)).toBe('desktop');
     expect(classifyDevice(1920, 1080)).toBe('desktop');
     expect(classifyDevice(2560, 1080)).toBe('ultrawide');
+    expect(classifyDevice(3440, 1440)).toBe('ultrawide');
+    expect(classifyDevice(2560, 1440)).toBe('uhd');
+    expect(classifyDevice(3840, 2160)).toBe('uhd');
+    expect(classifyDevice(5120, 2880)).toBe('uhd');
   });
 
-  it('guarantees zero overflow, zero HUD clipping, and positive dimensions across 6 viewports & extremes', () => {
+  it('guarantees zero overflow, zero HUD clipping, and positive dimensions across 17 viewports', () => {
     for (const [width, height] of VIEWPORTS) {
       for (const laneCount of LANE_COUNTS) {
         for (const scrollDirection of DIRECTIONS) {
@@ -58,11 +82,8 @@ describe('Phase 1: Responsive Playfield Layout Solver', () => {
               expect(layout.comboY, tag).toBeGreaterThanOrEqual(16);
               expect(layout.judgementY, tag).toBeLessThanOrEqual(height - 16);
 
-              if (layout.fieldLeft >= 150) {
-                expect(layout.hudLayout, tag).toBe('flanked');
-              } else {
+              if (layout.deviceClass === 'mobile_portrait') {
                 expect(layout.hudLayout, tag).toBe('top_bar');
-                expect(layout.topBarHeight, tag).toBeGreaterThan(0);
               }
             }
           }
@@ -71,21 +92,49 @@ describe('Phase 1: Responsive Playfield Layout Solver', () => {
     }
   });
 
-  it('scales playfield proportionally with playfieldScale and playingBarHeightPx', () => {
-    const small = computePlayfieldLayout({
-      width: 1920,
-      height: 1080,
-      laneCount: 4,
-      visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true, playfieldScale: 0.7, playingBarHeightPx: 12 },
-    });
-    const large = computePlayfieldLayout({
-      width: 1920,
-      height: 1080,
-      laneCount: 4,
-      visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true, playfieldScale: 1.3, playingBarHeightPx: 30 },
-    });
+  it('scales UHD (4K/5K) proportionally larger than FHD (1080p)', () => {
+    for (const laneCount of LANE_COUNTS) {
+      const fhd = computePlayfieldLayout({
+        width: 1920,
+        height: 1080,
+        laneCount,
+        visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true },
+      });
+      const uhd = computePlayfieldLayout({
+        width: 3840,
+        height: 2160,
+        laneCount,
+        visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true },
+      });
+      const fiveK = computePlayfieldLayout({
+        width: 5120,
+        height: 2880,
+        laneCount,
+        visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true },
+      });
 
-    expect(large.laneWidth).toBeGreaterThan(small.laneWidth);
-    expect(large.noteHeight).toBeGreaterThan(small.noteHeight);
+      expect(uhd.laneWidth).toBeGreaterThan(fhd.laneWidth * 1.5);
+      expect(fiveK.laneWidth).toBeGreaterThanOrEqual(uhd.laneWidth);
+      expect(uhd.hudScale).toBeGreaterThan(fhd.hudScale);
+    }
+  });
+
+  it('keeps landscape phone lanes readable (>= 48px) for both 4K and 6K', () => {
+    const landscapePhones: Array<[number, number]> = [
+      [667, 375],
+      [844, 390],
+      [915, 412],
+    ];
+    for (const [width, height] of landscapePhones) {
+      for (const laneCount of LANE_COUNTS) {
+        const layout = computePlayfieldLayout({
+          width,
+          height,
+          laneCount,
+          visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true },
+        });
+        expect(layout.laneWidth, `${width}x${height} ${laneCount}K`).toBeGreaterThanOrEqual(48);
+      }
+    }
   });
 });

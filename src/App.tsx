@@ -414,9 +414,9 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="h-[100dvh] w-screen safe-shell flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Studio Header */}
-      <header className="h-12 shrink-0 border-b border-slate-800 bg-slate-900/95 px-4 flex items-center justify-between gap-4 z-30">
+      <header className="h-10 sm:h-12 [@media(max-height:500px)]:h-10 shrink-0 border-b border-slate-800 bg-slate-900/95 px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           {!isPlaying && (
             <button
@@ -539,8 +539,8 @@ export default function App() {
 
         <main className="flex-1 min-w-0 min-h-0 relative">
           <PlayfieldCanvas
-            audioClock={clockRef.current}
-            inputManager={inputRef.current}
+            audioClockRef={clockRef}
+            inputManagerRef={inputRef}
             judgementEngine={judgementRef.current}
             keyMode={drillConfig.keyMode}
             keybinds={keybinds}

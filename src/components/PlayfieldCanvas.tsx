@@ -17,8 +17,8 @@ export interface PlayfieldHudRef {
 }
 
 interface PlayfieldCanvasProps {
-  audioClock: AudioClock | null;
-  inputManager: InputManager | null;
+  audioClockRef: React.RefObject<AudioClock | null>;
+  inputManagerRef: React.RefObject<InputManager | null>;
   judgementEngine: JudgementEngine;
   keyMode: KeyMode;
   keybinds: KeybindsConfig;
@@ -34,12 +34,12 @@ function clamp(value: number, min: number, max: number): number {
 
 /**
  * Dedicated HTML5 <canvas> playfield running at native monitor refresh rate via requestAnimationFrame.
- * Supports device-aware auto-resizing, HiDPI display switching, direct drag-to-adjust playing bar,
- * and multi-touch lane input on tablets/mobile devices.
+ * Supports high-res & multi-ratio mobile auto-resizing, up to 3× HiDPI scaling, orientation/visualViewport
+ * updates, direct drag-to-adjust playing bar, and multi-touch lane input with edge tolerance.
  */
 export function PlayfieldCanvas({
-  audioClock,
-  inputManager,
+  audioClockRef,
+  inputManagerRef,
   judgementEngine,
   keyMode,
   keybinds,
@@ -59,8 +59,8 @@ export function PlayfieldCanvas({
   const touchLanesRef = useRef<Map<number, number>>(new Map());
 
   const propsRef = useRef({
-    audioClock,
-    inputManager,
+    audioClockRef,
+    inputManagerRef,
     judgementEngine,
     keyMode,
     keybinds,
@@ -69,8 +69,8 @@ export function PlayfieldCanvas({
     modalOpen,
   });
   propsRef.current = {
-    audioClock,
-    inputManager,
+    audioClockRef,
+    inputManagerRef,
     judgementEngine,
     keyMode,
     keybinds,
@@ -93,7 +93,7 @@ export function PlayfieldCanvas({
       const cssWidth = Math.max(200, Math.floor(rect.width));
       const cssHeight = Math.max(200, Math.floor(rect.height));
       cssSizeRef.current = { width: cssWidth, height: cssHeight };
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
       canvas.width = Math.floor(cssWidth * dpr);
       canvas.height = Math.floor(cssHeight * dpr);
       canvas.style.width = `${cssWidth}px`;
@@ -119,6 +119,9 @@ export function PlayfieldCanvas({
     watchDpr();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
+    window.addEventListener('orientationchange', resize);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', resize);
 
     let rafId = 0;
     const emptySet = new Set<number>();
@@ -126,7 +129,9 @@ export function PlayfieldCanvas({
     const frame = () => {
       const p = propsRef.current;
       const hud = hudRef.current;
-      const songTimeMs = p.audioClock ? p.audioClock.getSongTimeMs() : 0;
+      const audioClock = p.audioClockRef.current;
+      const inputManager = p.inputManagerRef.current;
+      const songTimeMs = audioClock ? audioClock.getSongTimeMs() : 0;
 
       if (hud.isPlaying && !hud.isPaused) {
         p.judgementEngine.update(songTimeMs);
@@ -143,12 +148,12 @@ export function PlayfieldCanvas({
 
       renderPlayfield(ctx, cssSizeRef.current.width, cssSizeRef.current.height, {
         songTimeMs,
-        bpm: p.audioClock ? p.audioClock.getBpm() : 120,
+        bpm: audioClock ? audioClock.getBpm() : 120,
         keyMode: p.keyMode,
         keybinds: p.keybinds,
         visual: p.visual,
         judgement: p.judgementEngine,
-        heldLanes: p.inputManager ? p.inputManager.getHeldLanes() : emptySet,
+        heldLanes: inputManager ? inputManager.getHeldLanes() : emptySet,
         isPlaying: hud.isPlaying,
         isPaused: hud.isPaused,
         bannerText: hud.bannerText,
@@ -171,6 +176,8 @@ export function PlayfieldCanvas({
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      window.removeEventListener('orientationchange', resize);
+      vv?.removeEventListener('resize', resize);
       if (dprMediaQuery) {
         dprMediaQuery.removeEventListener('change', handleDprChange);
       }
@@ -215,11 +222,10 @@ export function PlayfieldCanvas({
     const lane = touchLanesRef.current.get(pointerId);
     if (lane === undefined) return;
     touchLanesRef.current.delete(pointerId);
-    // Only release lane if no other touch pointer is holding the same lane
     for (const activeLane of touchLanesRef.current.values()) {
       if (activeLane === lane) return;
     }
-    propsRef.current.inputManager?.triggerVirtualRelease(lane);
+    propsRef.current.inputManagerRef.current?.triggerVirtualRelease(lane);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -240,10 +246,13 @@ export function PlayfieldCanvas({
       return;
     }
 
-    // 2. Multi-touch lane input during active gameplay
+    // 2. Multi-touch lane input during active gameplay (with ±16px edge tolerance on mobile)
     if (e.pointerType === 'touch' && hud.isPlaying && !hud.isPaused && !p.modalOpen) {
       const layout = getCurrentLayout();
-      if (x >= layout.fieldLeft && x <= layout.fieldRight) {
+      const isMobile =
+        layout.deviceClass === 'mobile_portrait' || layout.deviceClass === 'mobile_landscape';
+      const edgePad = isMobile ? 16 : 0;
+      if (x >= layout.fieldLeft - edgePad && x <= layout.fieldRight + edgePad) {
         e.preventDefault();
         const lane = Math.min(
           layout.laneCount - 1,
@@ -251,7 +260,7 @@ export function PlayfieldCanvas({
         );
         touchLanesRef.current.set(e.pointerId, lane);
         e.currentTarget.setPointerCapture(e.pointerId);
-        p.inputManager?.triggerVirtualPress(lane);
+        p.inputManagerRef.current?.triggerVirtualPress(lane);
       }
     }
   };

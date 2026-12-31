@@ -294,7 +294,7 @@ export function renderPlayfield(
   // Key receptors
   const circleRadiusBase = Math.max(10, Math.min(laneWidth * 0.36, Math.max(14, noteHeight * 1.15)));
   const arrowSizeBase = Math.max(22, Math.min(laneWidth * 0.72, Math.max(28, noteHeight * 2.1)));
-  const keyFontPx = Math.max(10, Math.min(13, Math.round(11 * hudScale)));
+  const keyFontPx = Math.max(10, Math.round(12 * Math.min(1.6, Math.max(0.8, hudScale))));
 
   for (let lane = 0; lane < laneCount; lane++) {
     const x = fieldLeft + lane * laneWidth;
@@ -514,16 +514,19 @@ export function renderPlayfield(
   const liveNps = judgement.getLiveNps(songTimeMs);
 
   if (hudLayout === 'flanked') {
-    const accFont = Math.round(28 * Math.min(1.15, Math.max(0.85, hudScale)));
-    const bpmFont = Math.round(24 * Math.min(1.15, Math.max(0.85, hudScale)));
-    const npsFont = Math.round(20 * Math.min(1.15, Math.max(0.85, hudScale)));
+    const clampedHud = Math.min(1.8, Math.max(0.85, hudScale));
+    const labelScale = Math.min(1.6, Math.max(0.85, hudScale));
+    const accFont = Math.round(28 * clampedHud);
+    const bpmFont = Math.round(24 * clampedHud);
+    const npsFont = Math.round(20 * clampedHud);
+    const subLabelFont = Math.round(11 * labelScale);
 
     ctx.textAlign = layout.accAlign;
     ctx.textBaseline = 'top';
     ctx.font = `700 ${accFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#f8fafc';
     ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY);
-    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
     ctx.fillText('ACCURACY', layout.accX, layout.accY + accFont + 4);
 
@@ -531,52 +534,55 @@ export function renderPlayfield(
     ctx.font = `700 ${bpmFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#38bdf8';
     ctx.fillText(`${Math.round(bpm)}`, layout.bpmX, layout.bpmY);
-    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
     ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + bpmFont + 4);
 
     ctx.font = `700 ${npsFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#e2e8f0';
     ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY);
-    ctx.font = '600 11px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
     ctx.fillText('LIVE NPS', layout.npsX, layout.npsY + npsFont + 4);
   } else {
-    // Compact top HUD bar above lanes for narrow/tablet viewports
+    // Compact top HUD bar above lanes for mobile/narrow viewports
     ctx.save();
     ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
     ctx.fillRect(0, 0, width, topBarHeight);
     ctx.fillStyle = 'rgba(51, 65, 85, 0.65)';
     ctx.fillRect(0, topBarHeight - 1, width, 1);
 
-    const valFont = Math.max(12, Math.round(14 * hudScale));
-    const lblFont = Math.max(9, Math.round(9 * hudScale));
+    const isSlim = topBarHeight <= 34;
+    const valFont = isSlim ? 11 : Math.max(12, Math.round(14 * hudScale));
+    const lblFont = isSlim ? 8 : Math.max(9, Math.round(9 * hudScale));
+    const valDy = isSlim ? -4 : -5;
+    const lblDy = isSlim ? 7 : 10;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     // Accuracy
     ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY - 5);
+    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY + valDy);
     ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
-    ctx.fillText('ACC', layout.accX, layout.accY + 10);
+    ctx.fillText('ACC', layout.accX, layout.accY + lblDy);
 
     // BPM
     ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#38bdf8';
-    ctx.fillText(`${Math.round(bpm)}`, layout.bpmX, layout.bpmY - 5);
+    ctx.fillText(`${Math.round(bpm)}`, layout.bpmX, layout.bpmY + valDy);
     ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
-    ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + 10);
+    ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + lblDy);
 
     // NPS
     ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY - 5);
+    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY + valDy);
     ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
-    ctx.fillText('NPS', layout.npsX, layout.npsY + 10);
+    ctx.fillText('NPS', layout.npsX, layout.npsY + lblDy);
     ctx.restore();
   }
 
@@ -585,7 +591,7 @@ export function renderPlayfield(
   if (combo > 0) {
     const dtCombo = perfNowMs - judgement.getLastComboChangePerfMs();
     const scale = dtCombo < 90 ? 1 + (1 - dtCombo / 90) * 0.16 : 1;
-    const comboFont = Math.max(28, Math.round(44 * Math.min(1.15, hudScale)));
+    const comboFont = Math.max(24, Math.round(44 * Math.min(1.8, Math.max(0.68, hudScale))));
     ctx.save();
     ctx.translate(centerX, layout.comboY);
     ctx.scale(scale, scale);
@@ -604,7 +610,8 @@ export function renderPlayfield(
     if (age < 480) {
       const alpha = Math.max(0, 1 - age / 480);
       const popScale = age < 75 ? 1.18 - (age / 75) * 0.18 : 1;
-      const judgeFont = Math.max(15, Math.round(20 * Math.min(1.1, hudScale)));
+      const judgeFont = Math.max(14, Math.round(20 * Math.min(1.7, Math.max(0.72, hudScale))));
+      const errFont = Math.max(10, Math.round(11 * Math.min(1.5, Math.max(0.85, hudScale))));
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.translate(centerX, layout.judgementY);
@@ -616,12 +623,12 @@ export function renderPlayfield(
       const text = popup.isLnDrop ? 'LN DROP' : JUDGEMENT_LABELS[popup.judgement];
       ctx.fillText(text, 0, 0);
       if (popup.errorMs !== null) {
-        ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.font = `600 ${errFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
         ctx.fillStyle = popup.errorMs < 0 ? '#22d3ee' : '#fb923c';
         ctx.fillText(
           `${popup.errorMs > 0 ? '+' : ''}${Math.round(popup.errorMs)} ms`,
           0,
-          19
+          Math.round(judgeFont * 0.95)
         );
       }
       ctx.restore();

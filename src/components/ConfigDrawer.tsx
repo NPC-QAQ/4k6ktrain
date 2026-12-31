@@ -50,7 +50,7 @@ export function ConfigDrawer({
       {/* Dimmed backdrop on <lg viewports when open as overlay drawer */}
       {!collapsed && (
         <div
-          className="fixed inset-0 top-12 z-20 bg-slate-950/65 backdrop-blur-[1px] lg:hidden"
+          className="fixed inset-0 top-10 sm:top-12 [@media(max-height:500px)]:top-10 z-20 bg-slate-950/65 backdrop-blur-[1px] lg:hidden"
           onClick={onToggleOpen}
           aria-hidden="true"
         />
@@ -60,7 +60,7 @@ export function ConfigDrawer({
         className={`shrink-0 border-r border-slate-800 bg-slate-900/95 transition-all duration-200 flex flex-col ${
           collapsed
             ? 'relative w-0 border-r-0'
-            : 'fixed inset-y-0 top-12 left-0 z-30 w-72 max-w-[85vw] shadow-2xl lg:relative lg:top-0 lg:z-10 lg:shadow-none'
+            : 'fixed inset-y-0 top-10 sm:top-12 [@media(max-height:500px)]:top-10 left-0 z-30 w-72 max-w-[85vw] shadow-2xl lg:relative lg:top-0 lg:z-10 lg:shadow-none'
         }`}
       >
         {/* Toggle tab (desktop docked) */}
