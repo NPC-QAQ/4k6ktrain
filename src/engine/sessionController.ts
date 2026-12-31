@@ -4,7 +4,11 @@ import type { JudgementEngine } from './judgement.ts';
 import {
   PatternStreamGenerator,
   calculateNpsMetrics,
+  generateBurstLadderChart,
   generateChart,
+  generateHiitStaminaChart,
+  type BurstLadderCycle,
+  type HiitSegment,
 } from './patternGenerator.ts';
 import { buildDrillResult, computeAccuracy } from './analytics.ts';
 import { createEmptyJudgementCounts } from '../types/index.ts';
@@ -96,6 +100,8 @@ export class SessionController {
 
   private importedChart: ImportedChart | null = null;
   private importedOptions: ImportedRunOptions | null = null;
+  private hiitSegments: HiitSegment[] = [];
+  private burstCycles: BurstLadderCycle[] = [];
 
   private isPlaying = false;
   private isPaused = false;
@@ -162,6 +168,8 @@ export class SessionController {
     });
 
     if (config.trainingMode === 'timed') {
+      this.hiitSegments = [];
+      this.burstCycles = [];
       const chart = generateChart(config);
       const transformedNotes = applyChartTransforms(chart.notes, chart.laneCount, {
         shuffle: config.laneShuffle ?? 'normal',
@@ -175,6 +183,42 @@ export class SessionController {
       this.allGeneratedNotes = transformedNotes;
       this.judgement.loadNotes(transformedNotes);
       this.streamGen = null;
+      this.clock.play(-1200, chart.bpm);
+    } else if (config.trainingMode === 'hiit_stamina') {
+      this.burstCycles = [];
+      const { chart, segments } = generateHiitStaminaChart(config);
+      this.hiitSegments = segments;
+      const transformedNotes = applyChartTransforms(chart.notes, chart.laneCount, {
+        shuffle: config.laneShuffle ?? 'normal',
+        lnConverter: config.lnConverter ?? 'original',
+        seed: config.seed,
+        minReleaseGapMs: config.minReleaseGapMs ?? 80,
+      });
+      this.currentBpm = chart.bpm;
+      this.peakBpmReached = chart.bpm;
+      this.drillDurationMs = chart.durationMs;
+      this.allGeneratedNotes = transformedNotes;
+      this.judgement.loadNotes(transformedNotes);
+      this.streamGen = null;
+      this.showBanner(`HIIT · SET 1/${config.hiitSets ?? 6} · BURST`, 1600);
+      this.clock.play(-1200, chart.bpm);
+    } else if (config.trainingMode === 'burst_ladder') {
+      this.hiitSegments = [];
+      const { chart, cycles, peakBpm } = generateBurstLadderChart(config);
+      this.burstCycles = cycles;
+      const transformedNotes = applyChartTransforms(chart.notes, chart.laneCount, {
+        shuffle: config.laneShuffle ?? 'normal',
+        lnConverter: config.lnConverter ?? 'original',
+        seed: config.seed,
+        minReleaseGapMs: config.minReleaseGapMs ?? 80,
+      });
+      this.currentBpm = chart.bpm;
+      this.peakBpmReached = peakBpm;
+      this.drillDurationMs = chart.durationMs;
+      this.allGeneratedNotes = transformedNotes;
+      this.judgement.loadNotes(transformedNotes);
+      this.streamGen = null;
+      this.showBanner(`BURST LADDER · ${chart.bpm} → ${peakBpm} BPM`, 1600);
       this.clock.play(-1200, chart.bpm);
     } else if (config.trainingMode === 'adaptive') {
       this.currentBpm = Math.max(
@@ -322,7 +366,10 @@ export class SessionController {
 
     if (emitResults && this.activeConfig) {
       const durationMs =
-        this.activeConfig.trainingMode === 'timed' || this.importedChart
+        this.activeConfig.trainingMode === 'timed' ||
+        this.activeConfig.trainingMode === 'hiit_stamina' ||
+        this.activeConfig.trainingMode === 'burst_ladder' ||
+        this.importedChart
           ? Math.max(this.drillDurationMs, 1000)
           : Math.max(elapsedMs, 1000);
       const { avgNps, peakNps } = calculateNpsMetrics(this.allGeneratedNotes, durationMs);
@@ -438,7 +485,7 @@ export class SessionController {
 
     const mode = this.activeConfig.trainingMode;
 
-    if (mode === 'timed') {
+    if (mode === 'timed' || mode === 'hiit_stamina' || mode === 'burst_ladder') {
       const endGraceMs = this.judgement.getWindows().bad * 1.5 + 150;
       const lastEnd =
         this.allGeneratedNotes.length > 0
@@ -447,13 +494,32 @@ export class SessionController {
       if (songTimeMs > lastEnd + endGraceMs && this.judgement.isComplete()) {
         this.stop(true);
       }
+
+      let rampLabel: string | null = null;
+      if (mode === 'hiit_stamina' && this.hiitSegments.length > 0) {
+        const seg =
+          this.hiitSegments.find((s) => songTimeMs >= s.startMs && songTimeMs < s.endMs) ??
+          this.hiitSegments[0];
+        rampLabel = `SET ${seg.setIndex}/${seg.totalSets} · ${seg.phase.toUpperCase()}`;
+      } else if (mode === 'burst_ladder' && this.burstCycles.length > 0) {
+        const cyc =
+          this.burstCycles.find((c) => songTimeMs >= c.startMs && songTimeMs < c.endMs) ??
+          this.burstCycles[this.burstCycles.length - 1];
+        if (cyc && cyc.bpm !== this.currentBpm) {
+          this.currentBpm = cyc.bpm;
+          this.clock.setBpm(cyc.bpm);
+          this.showBanner(`LADDER · ${cyc.bpm} BPM`, 1100);
+        }
+        rampLabel = `LADDER ${cyc.index}/${this.burstCycles.length}`;
+      }
+
       return {
         isPlaying: this.isPlaying,
         isPaused: this.isPaused,
         bannerText: this.bannerText,
         progressRatio:
           this.drillDurationMs > 0 ? Math.max(0, Math.min(1, songTimeMs / this.drillDurationMs)) : 0,
-        rampLabel: null,
+        rampLabel,
         currentBpm: this.currentBpm,
       };
     }

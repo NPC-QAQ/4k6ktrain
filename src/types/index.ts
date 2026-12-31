@@ -13,6 +13,9 @@ export type PatternType =
   | 'ln_hybrids'
   | 'inverse_ln'
   | 'polyrhythms'
+  | 'anchor_split'
+  | 'ln_shield'
+  | 'flams'
   | 'weighted_mix';
 
 export type BasePatternType = Exclude<PatternType, 'weighted_mix'>;
@@ -70,7 +73,15 @@ export type ScrollDirection = 'downscroll' | 'upscroll';
 
 export type LaneCoverMode = 'hidden' | 'sudden';
 
-export type TrainingMode = 'timed' | 'ramp' | 'endless' | 'adaptive';
+export type TrainingMode =
+  | 'timed'
+  | 'ramp'
+  | 'endless'
+  | 'adaptive'
+  | 'hiit_stamina'
+  | 'burst_ladder';
+
+export type AnchorHand = 'left' | 'right' | 'alternating';
 
 export type DrillLengthUnit = 'seconds' | 'measures';
 
@@ -159,6 +170,12 @@ export interface VisualSettings {
   readingMod: ReadingMod;
   scrollMode: ScrollMode;
   hitPositionGhosts: boolean;
+  visualOffsetMs: number; // -100 to +100 (shifts rendered note Y-positions only)
+  eyeAnchorEnabled: boolean;
+  eyeAnchorPct: number; // 15 to 65 (% from top in downscroll, mirrored in upscroll)
+  eyeAnchorOpacity: number; // 0.1 to 0.9
+  earlyLateReceptorFlash: boolean;
+  zenMode: boolean; // hides combo, accuracy, judgement popups, PB pace, and KPS counters
   receptorPositionPct: number; // 55 to 95 (% from top for downscroll, mirrored for upscroll)
   playingBarHeightPx: number; // 8 to 36 thickness of receptor/playing bar & bar-style notes
   playingBarLineThicknessPx: number; // 1 to 8 thickness of horizontal judgement hit-line
@@ -203,6 +220,17 @@ export interface DrillConfig {
   // Adaptive Flow-Zone mode
   adaptiveMinBpm: number;
   adaptiveMaxBpm: number;
+  // HIIT Stamina Interval mode
+  hiitBurstBars: number; // 4 to 16
+  hiitRecoveryBars: number; // 1 to 4
+  hiitSets: number; // 4 to 16
+  // Burst Ladder mode
+  burstLadderNotes: 16 | 32;
+  burstLadderStepBpm: number; // 2 to 5
+  // Anti-Mindblock auto-shuffle on restart/retry
+  antiMindblock: boolean;
+  // Anchor Split hand selection
+  anchorHand: AnchorHand;
   // Ramp mode settings
   rampStartBpm: number;
   rampMaxBpm: number;
@@ -237,6 +265,7 @@ export interface HitRecord {
   errorMs: number | null; // actualTimeMs - targetTimeMs (negative = early, positive = late)
   judgement: JudgementType;
   isLnDrop?: boolean;
+  dwellMs?: number; // key-down to key-up duration for tap notes only
 }
 
 export type JudgementCounts = Record<JudgementType, number>;
@@ -270,6 +299,48 @@ export interface LnSplitStats {
   lnDropRatePct: number;
 }
 
+export interface FatigueBucket {
+  index: number;
+  startMs: number;
+  endMs: number;
+  label: string;
+  count: number;
+  meanOffsetMs: number;
+  unstableRate: number;
+}
+
+export interface FatigueCurveStats {
+  buckets: FatigueBucket[];
+  firstHalfMeanMs: number;
+  secondHalfMeanMs: number;
+  driftDeltaMs: number;
+  firstHalfUr: number;
+  secondHalfUr: number;
+}
+
+export interface DwellBucket {
+  label: string;
+  minMs: number;
+  maxMs: number;
+  count: number;
+}
+
+export interface DwellStats {
+  sampleCount: number;
+  meanMs: number;
+  medianMs: number;
+  buckets: DwellBucket[];
+}
+
+export interface DifficultyBreakdown {
+  overall: number; // 0.00 - 40.00 MSD/SR-style scale
+  npsComponent: number;
+  jackComponent: number;
+  chordComponent: number;
+  balanceComponent: number;
+  lnComponent: number;
+}
+
 export type Grade = 'SS' | 'S' | 'A' | 'B' | 'C' | 'D';
 
 export interface DrillResult {
@@ -301,6 +372,9 @@ export interface DrillResult {
   unstableRate: number;
   chordSync: ChordSyncStats;
   lnSplit: LnSplitStats;
+  fatigueCurve?: FatigueCurveStats;
+  dwellStats?: DwellStats;
+  difficultyRating?: DifficultyBreakdown;
   laneStats: LaneStats[];
   hitLog: HitRecord[];
   configSnapshot: DrillConfig;
@@ -386,6 +460,12 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
   readingMod: 'none',
   scrollMode: 'constant',
   hitPositionGhosts: false,
+  visualOffsetMs: 0,
+  eyeAnchorEnabled: false,
+  eyeAnchorPct: 38,
+  eyeAnchorOpacity: 0.4,
+  earlyLateReceptorFlash: false,
+  zenMode: false,
   receptorPositionPct: 84,
   playingBarHeightPx: 18,
   playingBarLineThicknessPx: 2,
@@ -411,18 +491,21 @@ export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
 };
 
 export const DEFAULT_PATTERN_WEIGHTS: PatternWeights = {
-  stairs: 14,
-  chords: 9,
-  trills: 11,
-  jacks: 6,
-  streams: 16,
-  jumpstreams: 11,
-  handstreams: 5,
-  chordjacks: 6,
-  minijacks: 5,
-  ln_hybrids: 5,
-  inverse_ln: 5,
-  polyrhythms: 7,
+  stairs: 12,
+  chords: 8,
+  trills: 9,
+  jacks: 5,
+  streams: 14,
+  jumpstreams: 9,
+  handstreams: 4,
+  chordjacks: 5,
+  minijacks: 4,
+  ln_hybrids: 4,
+  inverse_ln: 4,
+  polyrhythms: 5,
+  anchor_split: 6,
+  ln_shield: 6,
+  flams: 5,
 };
 
 export const DEFAULT_DRILL_CONFIG: DrillConfig = {
@@ -450,6 +533,13 @@ export const DEFAULT_DRILL_CONFIG: DrillConfig = {
   minReleaseGapMs: 80,
   adaptiveMinBpm: 90,
   adaptiveMaxBpm: 220,
+  hiitBurstBars: 8,
+  hiitRecoveryBars: 2,
+  hiitSets: 6,
+  burstLadderNotes: 16,
+  burstLadderStepBpm: 3,
+  antiMindblock: false,
+  anchorHand: 'alternating',
   rampStartBpm: 110,
   rampMaxBpm: 200,
   rampStepBpm: 5,
@@ -539,6 +629,9 @@ export function getPatternLabel(pattern: PatternType): string {
     ln_hybrids: 'LN Hybrids',
     inverse_ln: 'Inverse LN',
     polyrhythms: 'Polyrhythms',
+    anchor_split: 'Anchor Split',
+    ln_shield: 'LN Shield',
+    flams: 'Flams / Staggers',
     weighted_mix: 'Weighted Mix',
   };
   return labels[pattern];

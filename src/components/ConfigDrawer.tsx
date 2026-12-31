@@ -2,6 +2,7 @@ import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight, RotateCcw, Copy, Do
 import {
   DEFAULT_VISUAL_SETTINGS,
   getPatternLabel,
+  type AnchorHand,
   type BasePatternType,
   type DrillConfig,
   type FailCondition,
@@ -15,7 +16,8 @@ import {
 } from '../types/index.ts';
 import { generateRandomSeedString } from '../engine/prng.ts';
 import { encodeChallengeCode, decodeChallengeCode } from '../engine/challengeCode.ts';
-import { useState } from 'react';
+import { estimateConfigDifficulty } from '../engine/difficulty.ts';
+import { useMemo, useState } from 'react';
 
 interface ConfigDrawerProps {
   config: DrillConfig;
@@ -69,6 +71,9 @@ const PATTERN_OPTIONS: PatternType[] = [
   'ln_hybrids',
   'inverse_ln',
   'polyrhythms',
+  'anchor_split',
+  'ln_shield',
+  'flams',
   'weighted_mix',
 ];
 
@@ -85,6 +90,9 @@ const BASE_PATTERN_KEYS: BasePatternType[] = [
   'ln_hybrids',
   'inverse_ln',
   'polyrhythms',
+  'anchor_split',
+  'ln_shield',
+  'flams',
 ];
 
 export function ConfigDrawer({
@@ -99,6 +107,7 @@ export function ConfigDrawer({
 }: ConfigDrawerProps) {
   const [codeStatus, setCodeStatus] = useState<string | null>(null);
   const collapsed = !isOpen || isPlaying;
+  const estDiff = useMemo(() => estimateConfigDifficulty(config), [config]);
 
   return (
     <>
@@ -141,12 +150,14 @@ export function ConfigDrawer({
           <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Training Mode
           </label>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-3 gap-1">
             {([
               ['timed', 'Timed'],
               ['ramp', 'Ramp'],
               ['adaptive', 'Flow'],
               ['endless', 'End'],
+              ['hiit_stamina', 'HIIT'],
+              ['burst_ladder', 'Ladder'],
             ] as Array<[TrainingMode, string]>).map(([mode, label]) => (
               <button
                 key={mode}
@@ -189,9 +200,17 @@ export function ConfigDrawer({
 
         {/* Pattern Type */}
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Pattern Type
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Pattern Type
+            </label>
+            <span
+              className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30"
+              title={`NPS ${estDiff.npsComponent} · Jack ${estDiff.jackComponent} · Chord ${estDiff.chordComponent} · LN ${estDiff.lnComponent}`}
+            >
+              EST {estDiff.overall.toFixed(1)}
+            </span>
+          </div>
           <select
             value={config.patternType}
             onChange={(e) =>
@@ -206,6 +225,35 @@ export function ConfigDrawer({
             ))}
           </select>
         </div>
+
+        {/* Anchor Hand selector for anchor_split */}
+        {config.patternType === 'anchor_split' && (
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Anchor Hand
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {([
+                ['left', 'Left'],
+                ['right', 'Right'],
+                ['alternating', 'Alt'],
+              ] as Array<[AnchorHand, string]>).map(([hand, label]) => (
+                <button
+                  key={hand}
+                  type="button"
+                  onClick={() => onChange((c) => ({ ...c, anchorHand: hand }))}
+                  className={`py-1 rounded text-xs font-semibold border transition-colors ${
+                    config.anchorHand === hand
+                      ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                      : 'bg-slate-800 border-slate-700 text-slate-400'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Weighted Mix sliders */}
         {config.patternType === 'weighted_mix' && (
@@ -238,6 +286,124 @@ export function ConfigDrawer({
                 />
               </div>
             ))}
+          </div>
+        )}
+
+        {/* HIIT Stamina Interval settings */}
+        {config.trainingMode === 'hiit_stamina' && (
+          <div className="rounded-lg bg-slate-950/70 border border-rose-900/50 p-3 space-y-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+              HIIT Stamina Intervals
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Burst</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={16}
+                  value={config.hiitBurstBars}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      hiitBurstBars: Math.max(4, Math.min(16, Number(e.target.value) || 8)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Recov</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={4}
+                  value={config.hiitRecoveryBars}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      hiitRecoveryBars: Math.max(1, Math.min(4, Number(e.target.value) || 2)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Sets</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={16}
+                  value={config.hiitSets}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      hiitSets: Math.max(4, Math.min(16, Number(e.target.value) || 6)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {/* Speed-Cap Burst Ladder settings */}
+        {config.trainingMode === 'burst_ladder' && (
+          <div className="rounded-lg bg-slate-950/70 border border-amber-900/50 p-3 space-y-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+              Speed-Cap Burst Ladder
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Burst</span>
+                <select
+                  value={config.burstLadderNotes}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      burstLadderNotes: Number(e.target.value) === 32 ? 32 : 16,
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                >
+                  <option value={16}>16n</option>
+                  <option value={32}>32n</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">+BPM</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={5}
+                  value={config.burstLadderStepBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      burstLadderStepBpm: Math.max(2, Math.min(5, Number(e.target.value) || 3)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Max</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={260}
+                  value={config.rampMaxBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      rampMaxBpm: Math.max(80, Math.min(260, Number(e.target.value) || 200)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-1.5 py-1 font-mono text-slate-100"
+                />
+              </label>
+            </div>
           </div>
         )}
 
@@ -762,6 +928,19 @@ export function ConfigDrawer({
           >
             <FlipHorizontal className="w-3.5 h-3.5" />
             Mirror Mode: {config.mirror ? 'ON' : 'OFF'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChange((c) => ({ ...c, antiMindblock: !c.antiMindblock }))}
+            className={`w-full flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              config.antiMindblock
+                ? 'bg-fuchsia-500/20 border-fuchsia-500/50 text-fuchsia-300'
+                : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Shuffle className="w-3.5 h-3.5" />
+            Anti-Mindblock: {config.antiMindblock ? 'ON' : 'OFF'}
           </button>
 
           <div className="space-y-1">

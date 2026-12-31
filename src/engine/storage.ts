@@ -22,7 +22,7 @@ const HISTORY_KEY = 'vsrg_trainer_v1_history';
 const PLAYLISTS_KEY = 'vsrg_trainer_v1_playlists';
 const DAN_CLEARS_KEY = 'vsrg_trainer_v1_dan_clears';
 const MAX_HISTORY_ENTRIES = 250;
-const CURRENT_VERSION = 3;
+const CURRENT_VERSION = 4;
 
 export function getDefaultPersistedSettings(): PersistedSettings {
   return {
@@ -91,6 +91,26 @@ export function loadPersistedSettings(): PersistedSettings {
         typeof rawVisual.hitPositionGhosts === 'boolean'
           ? rawVisual.hitPositionGhosts
           : fallback.visual.hitPositionGhosts,
+      visualOffsetMs: clampNum(rawVisual.visualOffsetMs, -100, 100, fallback.visual.visualOffsetMs),
+      eyeAnchorEnabled:
+        typeof rawVisual.eyeAnchorEnabled === 'boolean'
+          ? rawVisual.eyeAnchorEnabled
+          : fallback.visual.eyeAnchorEnabled,
+      eyeAnchorPct: clampNum(rawVisual.eyeAnchorPct, 15, 65, fallback.visual.eyeAnchorPct),
+      eyeAnchorOpacity: clampNum(
+        rawVisual.eyeAnchorOpacity,
+        0.1,
+        0.9,
+        fallback.visual.eyeAnchorOpacity
+      ),
+      earlyLateReceptorFlash:
+        typeof rawVisual.earlyLateReceptorFlash === 'boolean'
+          ? rawVisual.earlyLateReceptorFlash
+          : fallback.visual.earlyLateReceptorFlash,
+      zenMode:
+        typeof rawVisual.zenMode === 'boolean'
+          ? rawVisual.zenMode
+          : fallback.visual.zenMode,
       noteColorMode: rawVisual.noteColorMode === 'snap' ? 'snap' : 'lane',
       laneColorPreset:
         rawVisual.laneColorPreset &&
@@ -247,6 +267,34 @@ export function loadPersistedSettings(): PersistedSettings {
           260,
           fallback.drillConfig.adaptiveMaxBpm
         ),
+        hiitBurstBars: clampNum(
+          rawDrill.hiitBurstBars,
+          4,
+          16,
+          fallback.drillConfig.hiitBurstBars
+        ),
+        hiitRecoveryBars: clampNum(
+          rawDrill.hiitRecoveryBars,
+          1,
+          4,
+          fallback.drillConfig.hiitRecoveryBars
+        ),
+        hiitSets: clampNum(rawDrill.hiitSets, 4, 16, fallback.drillConfig.hiitSets),
+        burstLadderNotes: rawDrill.burstLadderNotes === 32 ? 32 : 16,
+        burstLadderStepBpm: clampNum(
+          rawDrill.burstLadderStepBpm,
+          2,
+          5,
+          fallback.drillConfig.burstLadderStepBpm
+        ),
+        antiMindblock:
+          typeof rawDrill.antiMindblock === 'boolean'
+            ? rawDrill.antiMindblock
+            : fallback.drillConfig.antiMindblock,
+        anchorHand:
+          rawDrill.anchorHand === 'left' || rawDrill.anchorHand === 'right'
+            ? rawDrill.anchorHand
+            : 'alternating',
         patternWeights: {
           ...fallback.drillConfig.patternWeights,
           ...(rawDrill.patternWeights ?? {}),

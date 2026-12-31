@@ -8,10 +8,13 @@ import {
 } from '../types/index.ts';
 import { JUDGEMENT_COLORS, JUDGEMENT_LABELS, TIMING_WINDOWS } from '../engine/judgement.ts';
 import { buildHitErrorHistogram } from '../engine/analytics.ts';
+import { computeAutoOffsetRecommendation } from '../engine/scrollConverter.ts';
 
 interface ResultsModalProps {
   result: DrillResult | null;
   keybinds: KeybindsConfig;
+  currentAudioOffsetMs?: number;
+  onApplyAudioOffset?: (newOffsetMs: number) => void;
   canWatchReplay?: boolean;
   onWatchReplay?: () => void;
   onRetrySameSeed: () => void;
@@ -32,6 +35,8 @@ const GRADE_STYLES: Record<Grade, string> = {
 export function ResultsModal({
   result,
   keybinds,
+  currentAudioOffsetMs = 0,
+  onApplyAudioOffset,
   canWatchReplay = false,
   onWatchReplay,
   onRetrySameSeed,
@@ -40,6 +45,13 @@ export function ResultsModal({
   onClose,
 }: ResultsModalProps) {
   if (!result) return null;
+
+  const autoOffsetRec = computeAutoOffsetRecommendation({
+    judgedHitCount: result.hitLog.filter((h) => h.errorMs !== null).length,
+    meanOffsetMs: result.meanOffsetMs,
+    unstableRate: result.unstableRate,
+    currentAudioOffsetMs,
+  });
 
   const maxWindowMs = TIMING_WINDOWS.standard.bad;
   const bins = buildHitErrorHistogram(result.hitLog, maxWindowMs, 26);
@@ -98,6 +110,14 @@ export function ResultsModal({
                   MIRROR
                 </span>
               )}
+              {result.difficultyRating && (
+                <span
+                  className="text-[11px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30"
+                  title={`NPS ${result.difficultyRating.npsComponent} · Jack ${result.difficultyRating.jackComponent} · Chord ${result.difficultyRating.chordComponent} · LN ${result.difficultyRating.lnComponent}`}
+                >
+                  EST {result.difficultyRating.overall.toFixed(1)}
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400 font-mono mt-0.5">
               {result.trainingMode === 'ramp'
@@ -129,6 +149,23 @@ export function ResultsModal({
             <div className="rounded-xl bg-rose-500/15 border border-rose-500/50 px-4 py-2.5 flex items-center gap-2 text-rose-300 text-xs font-semibold">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>FAILED — {result.failReason ?? 'Fail condition triggered'}</span>
+            </div>
+          )}
+
+          {/* 1-Click Auto-Offset Recommendation */}
+          {autoOffsetRec && onApplyAudioOffset && (
+            <div className="rounded-xl bg-cyan-500/10 border border-cyan-500/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-cyan-200">
+                <span className="font-semibold">Offset Suggestion:</span>{' '}
+                <span className="text-slate-300">{autoOffsetRec.reason}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onApplyAudioOffset(autoOffsetRec.suggestedAudioOffsetMs)}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors"
+              >
+                Apply {autoOffsetRec.deltaMs > 0 ? `+${autoOffsetRec.deltaMs}` : autoOffsetRec.deltaMs} ms Audio Offset
+              </button>
             </div>
           )}
 
@@ -270,6 +307,108 @@ export function ResultsModal({
               </div>
             </div>
           )}
+
+          {/* Fatigue Curve & Tap Dwell-Time Histogram */}
+          {(result.fatigueCurve && result.fatigueCurve.buckets.length > 0) ||
+          (result.dwellStats && result.dwellStats.sampleCount > 0) ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {result.fatigueCurve && result.fatigueCurve.buckets.length > 0 && (
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 text-xs">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Timing Drift &amp; Fatigue Curve
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      Drift:{' '}
+                      <span className={result.fatigueCurve.firstHalfMeanMs < 0 ? 'text-cyan-400' : 'text-orange-400'}>
+                        {result.fatigueCurve.firstHalfMeanMs > 0 ? '+' : ''}
+                        {result.fatigueCurve.firstHalfMeanMs.toFixed(1)}ms
+                      </span>
+                      {' → '}
+                      <span className={result.fatigueCurve.secondHalfMeanMs < 0 ? 'text-cyan-400' : 'text-orange-400'}>
+                        {result.fatigueCurve.secondHalfMeanMs > 0 ? '+' : ''}
+                        {result.fatigueCurve.secondHalfMeanMs.toFixed(1)}ms
+                      </span>
+                    </span>
+                  </div>
+                  <svg viewBox="0 0 360 92" className="w-full h-24">
+                    <line x1={0} y1={46} x2={360} y2={46} stroke="rgba(148,163,184,0.3)" strokeDasharray="3 3" />
+                    {(() => {
+                      const buckets = result.fatigueCurve.buckets;
+                      const maxAbs = Math.max(20, ...buckets.map((b) => Math.abs(b.meanOffsetMs)));
+                      const points = buckets
+                        .map((b, i) => {
+                          const x = buckets.length > 1 ? (i / (buckets.length - 1)) * 340 + 10 : 180;
+                          const y = 46 - (b.meanOffsetMs / maxAbs) * 34;
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(' ');
+                      return (
+                        <>
+                          <polyline fill="none" stroke="#22d3ee" strokeWidth={2} points={points} />
+                          {buckets.map((b, i) => {
+                            const x = buckets.length > 1 ? (i / (buckets.length - 1)) * 340 + 10 : 180;
+                            const y = 46 - (b.meanOffsetMs / maxAbs) * 34;
+                            return (
+                              <circle
+                                key={b.index}
+                                cx={x}
+                                cy={y}
+                                r={3}
+                                fill={b.meanOffsetMs < 0 ? '#22d3ee' : '#fb923c'}
+                              >
+                                <title>
+                                  {b.label}: {b.meanOffsetMs > 0 ? '+' : ''}
+                                  {b.meanOffsetMs.toFixed(1)}ms · UR {b.unstableRate.toFixed(0)} ({b.count} hits)
+                                </title>
+                              </circle>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
+                  </svg>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                    <span>1st Half UR: {result.fatigueCurve.firstHalfUr.toFixed(0)}</span>
+                    <span>2nd Half UR: {result.fatigueCurve.secondHalfUr.toFixed(0)}</span>
+                  </div>
+                </div>
+              )}
+
+              {result.dwellStats && result.dwellStats.sampleCount > 0 && (
+                <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 text-xs">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Tap Dwell Time ({result.dwellStats.sampleCount} taps)
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-300">
+                      Avg {result.dwellStats.meanMs.toFixed(0)}ms · Med {result.dwellStats.medianMs.toFixed(0)}ms
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5 items-end h-24 pt-2">
+                    {(() => {
+                      const maxC = Math.max(1, ...result.dwellStats.buckets.map((b) => b.count));
+                      return result.dwellStats.buckets.map((b) => {
+                        const pct = Math.max(4, Math.round((b.count / maxC) * 100));
+                        return (
+                          <div key={b.label} className="flex flex-col items-center h-full justify-end gap-1">
+                            <span className="text-[9px] font-mono text-slate-400">{b.count}</span>
+                            <div
+                              className="w-full rounded-t bg-emerald-400/75 transition-all"
+                              style={{ height: `${b.count > 0 ? pct : 3}%`, opacity: b.count > 0 ? 1 : 0.2 }}
+                            />
+                            <span className="text-[9px] font-mono text-slate-500 whitespace-nowrap">
+                              {b.label}
+                            </span>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
 
           {/* Charts: Scatter & Histogram */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

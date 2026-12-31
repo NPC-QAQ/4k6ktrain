@@ -160,6 +160,8 @@ export class JudgementEngine {
   private recentErrors: ErrorBarTick[] = [];
   private recentHitTimes: number[] = [];
   private hitGhosts: HitGhost[] = [];
+  private laneFlashes: Array<{ kind: 'early' | 'late'; perfTimeMs: number } | null> = [];
+  private pendingTapDwell = new Map<number, { record: HitRecord; pressTimeMs: number }>();
 
   private combo = 0;
   private maxCombo = 0;
@@ -239,6 +241,28 @@ export class JudgementEngine {
     return this.hitGhosts;
   }
 
+  public getLaneFlashes(
+    nowPerfMs?: number
+  ): ReadonlyArray<{ kind: 'early' | 'late'; alpha: number } | null> {
+    const now = nowPerfMs ?? this.nowPerfMs();
+    const out: Array<{ kind: 'early' | 'late'; alpha: number } | null> = [];
+    for (let i = 0; i < this.laneCount; i++) {
+      const f = this.laneFlashes[i];
+      if (!f) {
+        out.push(null);
+        continue;
+      }
+      const age = now - f.perfTimeMs;
+      if (age < 0 || age > 180) {
+        this.laneFlashes[i] = null;
+        out.push(null);
+      } else {
+        out.push({ kind: f.kind, alpha: Math.max(0, 1 - age / 180) });
+      }
+    }
+    return out;
+  }
+
   public getTailMode(): TailReleaseMode {
     return this.tailMode;
   }
@@ -269,6 +293,8 @@ export class JudgementEngine {
     this.recentErrors = [];
     this.recentHitTimes = [];
     this.hitGhosts = [];
+    this.laneFlashes = [];
+    this.pendingTapDwell.clear();
     this.combo = 0;
     this.maxCombo = 0;
     this.hp = 100;
@@ -331,6 +357,14 @@ export class JudgementEngine {
       });
       if (this.recentErrors.length > 48) {
         this.recentErrors.splice(0, this.recentErrors.length - 48);
+      }
+      if (record.part === 'tap' || record.part === 'head') {
+        if (Math.abs(record.errorMs) >= 1) {
+          this.laneFlashes[record.lane] = {
+            kind: record.errorMs < 0 ? 'early' : 'late',
+            perfTimeMs: perfNow,
+          };
+        }
       }
     }
 
@@ -429,7 +463,7 @@ export class JudgementEngine {
       bestCandidate.state = 'hit';
       bestCandidate.headJudgement = judgement;
       bestCandidate.headErrorMs = errorMs;
-      this.recordJudgement({
+      const tapRecord: HitRecord = {
         noteId: bestCandidate.note.id,
         lane,
         part: 'tap',
@@ -437,7 +471,10 @@ export class JudgementEngine {
         actualTimeMs: songTimeMs,
         errorMs,
         judgement,
-      });
+      };
+      this.recordJudgement(tapRecord);
+      // Track keystroke dwell time for tap notes only (excluding hold LNs)
+      this.pendingTapDwell.set(lane, { record: tapRecord, pressTimeMs: songTimeMs });
     } else {
       bestCandidate.state = 'holding';
       bestCandidate.headJudgement = judgement;
@@ -460,6 +497,16 @@ export class JudgementEngine {
    * Handles a key release on the given lane at songTimeMs.
    */
   public handleRelease(lane: number, songTimeMs: number): JudgementType | null {
+    // Record tap dwell duration (ignoring hold notes)
+    const pendingTap = this.pendingTapDwell.get(lane);
+    if (pendingTap) {
+      const dwell = songTimeMs - pendingTap.pressTimeMs;
+      if (dwell >= 0 && dwell <= 1500) {
+        pendingTap.record.dwellMs = dwell;
+      }
+      this.pendingTapDwell.delete(lane);
+    }
+
     const windows = this.getWindows();
     const holding = this.notes.find(
       (rn) => rn.state === 'holding' && rn.note.lane === lane

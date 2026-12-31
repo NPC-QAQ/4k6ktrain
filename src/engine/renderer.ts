@@ -243,8 +243,9 @@ export function renderPlayfield(
     visual.scrollMode === 'bpm_linked'
       ? Math.max(220, Math.min(1600, baseScrollWindowMs * (120 / Math.max(40, bpm))))
       : baseScrollWindowMs;
+  const renderSongTimeMs = songTimeMs + (visual.visualOffsetMs || 0);
   const timeToY = (targetMs: number): number => {
-    const norm = (targetMs - songTimeMs) / scrollWindowMs;
+    const norm = (targetMs - renderSongTimeMs) / scrollWindowMs;
     return isDownscroll
       ? receptorY - norm * scrollSpanPx
       : receptorY + norm * scrollSpanPx;
@@ -277,10 +278,8 @@ export function renderPlayfield(
 
   // Scrolling beat/measure grid lines
   const beatMs = 60000 / Math.max(30, bpm);
-  const minVisibleMs = songTimeMs - 200;
-  const maxVisibleMs = songTimeMs + scrollWindowMs + 200;
-  const firstBeat = Math.max(0, Math.floor(minVisibleMs / beatMs));
-  const lastBeat = Math.ceil(maxVisibleMs / beatMs);
+  const firstBeat = Math.max(0, Math.floor((renderSongTimeMs - 200) / beatMs));
+  const lastBeat = Math.ceil((renderSongTimeMs + scrollWindowMs + 200) / beatMs);
 
   for (let b = firstBeat; b <= lastBeat; b++) {
     const y = Math.round(timeToY(b * beatMs));
@@ -328,6 +327,50 @@ export function renderPlayfield(
   ctx.lineTo(fieldRight, receptorY);
   ctx.stroke();
   ctx.restore();
+
+  // Optional Eye-Anchor Reading Guide line
+  if (visual.eyeAnchorEnabled) {
+    const pct = Math.max(15, Math.min(65, visual.eyeAnchorPct ?? 38));
+    const anchorY = isDownscroll
+      ? Math.round((pct / 100) * height)
+      : Math.round(((100 - pct) / 100) * height);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.1, Math.min(0.9, visual.eyeAnchorOpacity ?? 0.4));
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(fieldLeft, anchorY);
+    ctx.lineTo(fieldRight, anchorY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = isDownscroll ? 'bottom' : 'top';
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillText('EYE ANCHOR', fieldRight - 6, isDownscroll ? anchorY - 3 : anchorY + 3);
+    ctx.restore();
+  }
+
+  // Peripheral Early/Late Receptor Flash (cyan early, orange late)
+  const laneFlashes = visual.earlyLateReceptorFlash ? judgement.getLaneFlashes(perfNowMs) : null;
+  if (laneFlashes) {
+    for (let lane = 0; lane < laneCount; lane++) {
+      const flash = laneFlashes[lane];
+      if (!flash) continue;
+      const fx = fieldLeft + lane * laneWidth;
+      const rgb = flash.kind === 'early' ? '34, 211, 238' : '251, 146, 60';
+      ctx.save();
+      const fh = Math.max(noteHeight + 22, 42);
+      const grad = ctx.createLinearGradient(0, receptorY - fh / 2, 0, receptorY + fh / 2);
+      grad.addColorStop(0, `rgba(${rgb}, 0)`);
+      grad.addColorStop(0.5, `rgba(${rgb}, ${(flash.alpha * 0.42).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(fx + 1, receptorY - fh / 2, laneWidth - 2, fh);
+      ctx.restore();
+    }
+  }
 
   // Key receptors
   const circleRadiusBase = Math.max(10, Math.min(laneWidth * 0.36, Math.max(14, noteHeight * 1.15)));
@@ -400,8 +443,8 @@ export function renderPlayfield(
     const n = rn.note;
     if (n.lane < 0 || n.lane >= laneCount) continue;
     if (rn.state === 'hit' || rn.state === 'completed') continue;
-    if (n.timeMs > songTimeMs + scrollWindowMs + 180) continue;
-    if (n.endTimeMs < songTimeMs - 260 && rn.state !== 'holding') continue;
+    if (n.timeMs > renderSongTimeMs + scrollWindowMs + 180) continue;
+    if (n.endTimeMs < renderSongTimeMs - 260 && rn.state !== 'holding') continue;
 
     const lane = n.lane;
     const x = fieldLeft + lane * laneWidth;
@@ -462,7 +505,7 @@ export function renderPlayfield(
     // Draw note head (applying readingMod fade-in / fade-out alpha)
     let readingAlpha = 1;
     if (!isHolding && !isDroppedOrMissed) {
-      const norm = (n.timeMs - songTimeMs) / scrollWindowMs;
+      const norm = (n.timeMs - renderSongTimeMs) / scrollWindowMs;
       if (visual.readingMod === 'fade_in') {
         if (norm >= 0.85) readingAlpha = 0;
         else if (norm > 0.45) readingAlpha = (0.85 - norm) / 0.4;
@@ -637,7 +680,7 @@ export function renderPlayfield(
   }
 
   // --- Live Keypress & KPS Overlay (flanked right lower area when enabled) ---
-  if (visual.showKpsOverlay && kpsSnapshot && hudLayout === 'flanked' && width - fieldRight >= 120) {
+  if (!visual.zenMode && visual.showKpsOverlay && kpsSnapshot && hudLayout === 'flanked' && width - fieldRight >= 120) {
     const ox = fieldRight + 20;
     const oy = Math.min(height - 96, layout.npsY + Math.round(56 * Math.min(1.6, Math.max(0.85, hudScale))));
     ctx.save();
@@ -683,23 +726,25 @@ export function renderPlayfield(
     const npsFont = Math.round(20 * clampedHud);
     const subLabelFont = Math.round(11 * labelScale);
 
-    ctx.textAlign = layout.accAlign;
-    ctx.textBaseline = 'top';
-    ctx.font = `700 ${accFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY);
-    ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText('ACCURACY', layout.accX, layout.accY + accFont + 4);
+    if (!visual.zenMode) {
+      ctx.textAlign = layout.accAlign;
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${accFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY);
+      ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('ACCURACY', layout.accX, layout.accY + accFont + 4);
 
-    if (typeof pbPaceDelta === 'number' && Number.isFinite(pbPaceDelta)) {
-      ctx.font = `700 ${Math.max(10, Math.round(12 * labelScale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-      ctx.fillStyle = pbPaceDelta >= 0 ? '#34d399' : '#fb7185';
-      ctx.fillText(
-        `${pbPaceDelta >= 0 ? '+' : ''}${pbPaceDelta.toFixed(2)}% PB`,
-        layout.accX,
-        layout.accY + accFont + subLabelFont + 8
-      );
+      if (typeof pbPaceDelta === 'number' && Number.isFinite(pbPaceDelta)) {
+        ctx.font = `700 ${Math.max(10, Math.round(12 * labelScale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillStyle = pbPaceDelta >= 0 ? '#34d399' : '#fb7185';
+        ctx.fillText(
+          `${pbPaceDelta >= 0 ? '+' : ''}${pbPaceDelta.toFixed(2)}% PB`,
+          layout.accX,
+          layout.accY + accFont + subLabelFont + 8
+        );
+      }
     }
 
     ctx.textAlign = layout.bpmAlign;
@@ -710,12 +755,14 @@ export function renderPlayfield(
     ctx.fillStyle = '#64748b';
     ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + bpmFont + 4);
 
-    ctx.font = `700 ${npsFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY);
-    ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText('LIVE NPS', layout.npsX, layout.npsY + npsFont + 4);
+    if (!visual.zenMode) {
+      ctx.font = `700 ${npsFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY);
+      ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('LIVE NPS', layout.npsX, layout.npsY + npsFont + 4);
+    }
   } else {
     // Compact top HUD bar above lanes for mobile/narrow viewports
     ctx.save();
@@ -733,12 +780,14 @@ export function renderPlayfield(
     ctx.textBaseline = 'middle';
 
     // Accuracy
-    ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY + valDy);
-    ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText('ACC', layout.accX, layout.accY + lblDy);
+    if (!visual.zenMode) {
+      ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`${judgement.getAccuracy().toFixed(2)}%`, layout.accX, layout.accY + valDy);
+      ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('ACC', layout.accX, layout.accY + lblDy);
+    }
 
     // BPM
     ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -749,18 +798,20 @@ export function renderPlayfield(
     ctx.fillText(rampLabel ? rampLabel : 'BPM', layout.bpmX, layout.bpmY + lblDy);
 
     // NPS
-    ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY + valDy);
-    ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = '#64748b';
-    ctx.fillText('NPS', layout.npsX, layout.npsY + lblDy);
+    if (!visual.zenMode) {
+      ctx.font = `700 ${valFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(`${liveNps}`, layout.npsX, layout.npsY + valDy);
+      ctx.font = `600 ${lblFont}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText('NPS', layout.npsX, layout.npsY + lblDy);
+    }
     ctx.restore();
   }
 
   // Combo popup
   const combo = judgement.getCombo();
-  if (combo > 0) {
+  if (!visual.zenMode && combo > 0) {
     const dtCombo = perfNowMs - judgement.getLastComboChangePerfMs();
     const scale = dtCombo < 90 ? 1 + (1 - dtCombo / 90) * 0.16 : 1;
     const comboFont = Math.max(24, Math.round(44 * Math.min(1.8, Math.max(0.68, hudScale))));
@@ -777,7 +828,7 @@ export function renderPlayfield(
 
   // Judgement popup
   const popup = judgement.getLastPopup();
-  if (popup) {
+  if (!visual.zenMode && popup) {
     const age = perfNowMs - popup.perfTimeMs;
     if (age < 480) {
       const alpha = Math.max(0, 1 - age / 480);

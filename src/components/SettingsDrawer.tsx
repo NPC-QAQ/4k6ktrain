@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Volume2, VolumeX, Keyboard, Activity, RotateCcw } from 'lucide-react';
+import { X, Volume2, VolumeX, Keyboard, Activity, RotateCcw, Plus, Copy, Trash2, Edit3, Save, Download, Upload } from 'lucide-react';
 import {
   DEFAULT_GAMEPAD_BINDS,
   DEFAULT_KEYBINDS,
@@ -21,6 +21,15 @@ import { remapLaneKey } from '../engine/input.ts';
 import { GamepadPoller } from '../engine/gamepad.ts';
 import { JUDGEMENT_PRESET_META, getPresetWindows } from '../engine/judgement.ts';
 import { LANE_COLOR_PRESETS, SNAP_LEGEND } from '../engine/snapColor.ts';
+import {
+  bmsGnToScrollWindowMs,
+  cmodToScrollWindowMs,
+  osuSpeedToScrollWindowMs,
+  scrollWindowMsToBmsGn,
+  scrollWindowMsToCmod,
+  scrollWindowMsToOsuSpeed,
+} from '../engine/scrollConverter.ts';
+import type { ProfilesStore } from '../engine/profiles.ts';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -38,9 +47,18 @@ interface SettingsDrawerProps {
   onOpenCalibration: () => void;
   onOpenKeyboardTester: () => void;
   onPreviewHitsound: (pack: HitsoundPack) => void;
+  profilesStore: ProfilesStore;
+  onSelectProfile: (id: string) => void;
+  onSaveToActiveProfile: () => void;
+  onCreateProfile: (name: string) => void;
+  onRenameProfile: (id: string, name: string) => void;
+  onDuplicateProfile: (id: string) => void;
+  onDeleteProfile: (id: string) => void;
+  onExportProfiles: () => string;
+  onImportProfiles: (json: string) => { ok: true; count: number } | { ok: false; error: string };
 }
 
-type Tab = 'playfield' | 'audio' | 'keybinds' | 'judgement';
+type Tab = 'playfield' | 'audio' | 'keybinds' | 'judgement' | 'profiles';
 
 export function SettingsDrawer({
   isOpen,
@@ -58,6 +76,15 @@ export function SettingsDrawer({
   onOpenCalibration,
   onOpenKeyboardTester,
   onPreviewHitsound,
+  profilesStore,
+  onSelectProfile,
+  onSaveToActiveProfile,
+  onCreateProfile,
+  onRenameProfile,
+  onDuplicateProfile,
+  onDeleteProfile,
+  onExportProfiles,
+  onImportProfiles,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<Tab>('playfield');
   const [kbMode, setKbMode] = useState<KeyMode>('4K');
@@ -65,6 +92,7 @@ export function SettingsDrawer({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [gpCaptureLane, setGpCaptureLane] = useState<number | null>(null);
   const [gpName, setGpName] = useState<string | null>(null);
+  const [profileStatus, setProfileStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -147,12 +175,13 @@ export function SettingsDrawer({
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-950/40 text-xs font-semibold">
+        <div className="grid grid-cols-5 border-b border-slate-800 bg-slate-950/40 text-xs font-semibold">
           {([
             ['playfield', 'Skin'],
             ['audio', 'Audio'],
             ['keybinds', 'Keys'],
             ['judgement', 'Timing'],
+            ['profiles', 'Profiles'],
           ] as Array<[Tab, string]>).map(([id, label]) => (
             <button
               key={id}
@@ -194,6 +223,54 @@ export function SettingsDrawer({
                   className="w-full"
                 />
                 <p className="text-[11px] text-slate-500">Lower = faster scroll. Shortcuts: - / +</p>
+                {/* Game Scroll-Speed Converter */}
+                <div className="grid grid-cols-3 gap-1.5 pt-1.5">
+                  <label className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1 text-[10px]">
+                    <span className="text-slate-500 block">osu! Speed</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={40}
+                      step={0.5}
+                      value={scrollWindowMsToOsuSpeed(visual.scrollWindowMs)}
+                      onChange={(e) => {
+                        const ms = osuSpeedToScrollWindowMs(Number(e.target.value));
+                        onChangeVisual((v) => ({ ...v, scrollWindowMs: ms }));
+                      }}
+                      className="w-full bg-transparent text-cyan-300 font-mono font-semibold text-xs focus:outline-none"
+                    />
+                  </label>
+                  <label className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1 text-[10px]">
+                    <span className="text-slate-500 block">SM CMod</span>
+                    <input
+                      type="number"
+                      min={300}
+                      max={1200}
+                      step={10}
+                      value={scrollWindowMsToCmod(visual.scrollWindowMs)}
+                      onChange={(e) => {
+                        const ms = cmodToScrollWindowMs(Number(e.target.value));
+                        onChangeVisual((v) => ({ ...v, scrollWindowMs: ms }));
+                      }}
+                      className="w-full bg-transparent text-cyan-300 font-mono font-semibold text-xs focus:outline-none"
+                    />
+                  </label>
+                  <label className="rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1 text-[10px]">
+                    <span className="text-slate-500 block">BMS GN</span>
+                    <input
+                      type="number"
+                      min={150}
+                      max={600}
+                      step={5}
+                      value={scrollWindowMsToBmsGn(visual.scrollWindowMs)}
+                      onChange={(e) => {
+                        const ms = bmsGnToScrollWindowMs(Number(e.target.value));
+                        onChangeVisual((v) => ({ ...v, scrollWindowMs: ms }));
+                      }}
+                      className="w-full bg-transparent text-cyan-300 font-mono font-semibold text-xs focus:outline-none"
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -405,6 +482,82 @@ export function SettingsDrawer({
                       className="accent-cyan-400"
                     />
                   </label>
+                  <label className="flex items-center justify-between pt-1 text-xs text-slate-300 cursor-pointer">
+                    <span>Early / Late Receptor Flash</span>
+                    <input
+                      type="checkbox"
+                      checked={visual.earlyLateReceptorFlash}
+                      onChange={(e) =>
+                        onChangeVisual((v) => ({ ...v, earlyLateReceptorFlash: e.target.checked }))
+                      }
+                      className="accent-cyan-400"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between pt-1 text-xs text-slate-300 cursor-pointer">
+                    <span>Zen Mode (Hide HUD · Tab)</span>
+                    <input
+                      type="checkbox"
+                      checked={visual.zenMode}
+                      onChange={(e) =>
+                        onChangeVisual((v) => ({ ...v, zenMode: e.target.checked }))
+                      }
+                      className="accent-cyan-400"
+                    />
+                  </label>
+
+                  {/* Eye-Anchor Reading Guide */}
+                  <div className="pt-2 space-y-1.5 border-t border-slate-800/70">
+                    <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                      <span>Eye-Anchor Reading Guide</span>
+                      <input
+                        type="checkbox"
+                        checked={visual.eyeAnchorEnabled}
+                        onChange={(e) =>
+                          onChangeVisual((v) => ({ ...v, eyeAnchorEnabled: e.target.checked }))
+                        }
+                        className="accent-cyan-400"
+                      />
+                    </label>
+                    {visual.eyeAnchorEnabled && (
+                      <div className="space-y-1.5 pl-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-slate-400">Guide Position</span>
+                          <span className="font-mono text-cyan-300">{visual.eyeAnchorPct}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={15}
+                          max={65}
+                          step={1}
+                          value={visual.eyeAnchorPct}
+                          onChange={(e) =>
+                            onChangeVisual((v) => ({ ...v, eyeAnchorPct: Number(e.target.value) }))
+                          }
+                          className="w-full"
+                        />
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-slate-400">Guide Opacity</span>
+                          <span className="font-mono text-slate-300">
+                            {Math.round(visual.eyeAnchorOpacity * 100)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={0.9}
+                          step={0.05}
+                          value={visual.eyeAnchorOpacity}
+                          onChange={(e) =>
+                            onChangeVisual((v) => ({
+                              ...v,
+                              eyeAnchorOpacity: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -685,6 +838,29 @@ export function SettingsDrawer({
                   <Activity className="w-3.5 h-3.5" />
                   Launch Interactive Offset Calibration
                 </button>
+              </div>
+
+              <div className="space-y-2 rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-300 font-medium">Visual Offset (Notes Only)</span>
+                  <span className="font-mono font-bold text-amber-300 tabular-nums">
+                    {visual.visualOffsetMs > 0 ? `+${visual.visualOffsetMs}` : visual.visualOffsetMs} ms
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  step={1}
+                  value={visual.visualOffsetMs}
+                  onChange={(e) =>
+                    onChangeVisual((v) => ({ ...v, visualOffsetMs: Number(e.target.value) }))
+                  }
+                  className="w-full"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Shifts rendered note Y-positions without affecting judgement timing.
+                </p>
               </div>
 
               <div className="space-y-2">
@@ -1078,6 +1254,163 @@ export function SettingsDrawer({
                   When OFF (Strict Anti-Mash), pressing an empty lane counts as a Miss and drains HP.
                 </p>
               </div>
+            </div>
+          )}
+
+          {tab === 'profiles' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-white">Hardware Profiles</div>
+                  <div className="text-[11px] text-slate-400">
+                    Saves keybinds, offsets, scroll speed, scale, receptor &amp; note design.
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveToActiveProfile();
+                    setProfileStatus('Saved current settings to active profile.');
+                    setTimeout(() => setProfileStatus(null), 2200);
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/50 text-cyan-300 transition-colors"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Save Current
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const name = window.prompt('New profile name:', 'Custom Device');
+                    if (!name || !name.trim()) return;
+                    onCreateProfile(name.trim());
+                    setProfileStatus(`Created "${name.trim()}".`);
+                    setTimeout(() => setProfileStatus(null), 2200);
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  New Profile
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {profilesStore.profiles.map((p) => {
+                  const isActive = p.id === profilesStore.activeProfileId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`rounded-xl border p-3 transition-colors ${
+                        isActive
+                          ? 'bg-cyan-500/10 border-cyan-500/60'
+                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onSelectProfile(p.id)}
+                          className="text-left flex-1 min-w-0"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-white truncate">{p.name}</span>
+                            {isActive && (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                                ACTIVE
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400 mt-0.5">
+                            A:{p.audioOffsetMs > 0 ? `+${p.audioOffsetMs}` : p.audioOffsetMs}ms · V:
+                            {p.visualOffsetMs > 0 ? `+${p.visualOffsetMs}` : p.visualOffsetMs}ms ·{' '}
+                            {p.scrollWindowMs}ms · {p.noteStyle === 'bars' ? 'Tabs' : p.noteStyle}
+                          </div>
+                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = window.prompt('Rename profile:', p.name);
+                              if (next && next.trim()) onRenameProfile(p.id, next.trim());
+                            }}
+                            className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+                            title="Rename"
+                            aria-label={`Rename ${p.name}`}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDuplicateProfile(p.id)}
+                            className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-100"
+                            title="Duplicate"
+                            aria-label={`Duplicate ${p.name}`}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={profilesStore.profiles.length <= 1}
+                            onClick={() => onDeleteProfile(p.id)}
+                            className="p-1.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 disabled:opacity-30"
+                            title="Delete"
+                            aria-label={`Delete ${p.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const json = onExportProfiles();
+                    navigator.clipboard?.writeText(json).catch(() => {});
+                    const blob = new Blob([json], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'vsrg-profiles.json';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    setProfileStatus('Exported vsrg-profiles.json & copied.');
+                    setTimeout(() => setProfileStatus(null), 2500);
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = window.prompt('Paste Profiles JSON:');
+                    if (!raw) return;
+                    const res = onImportProfiles(raw);
+                    if (res.ok) setProfileStatus(`Imported ${res.count} profile(s).`);
+                    else setProfileStatus(`Error: ${res.error}`);
+                    setTimeout(() => setProfileStatus(null), 3000);
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import JSON
+                </button>
+              </div>
+
+              {profileStatus && (
+                <div className="text-[11px] font-mono text-cyan-300 text-center bg-slate-950/70 border border-slate-800 rounded-lg py-1.5 px-2">
+                  {profileStatus}
+                </div>
+              )}
             </div>
           )}
         </div>

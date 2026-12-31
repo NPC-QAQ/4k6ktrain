@@ -25,6 +25,9 @@ const BASE_PATTERNS: readonly BasePatternType[] = [
   'ln_hybrids',
   'inverse_ln',
   'polyrhythms',
+  'anchor_split',
+  'ln_shield',
+  'flams',
 ];
 
 function getStepsPerBeat(subdivision: Subdivision): number {
@@ -464,6 +467,101 @@ export class PatternStreamGenerator {
         continue;
       }
 
+      // Anchor Split: one hand plays a steady 1/4 or 1/8 anchor jack/trill, opposite hand plays syncopated 1/16 stairs/singles/LNs
+      if (this.activePattern === 'anchor_split') {
+        const handPref = this.config.anchorHand ?? 'alternating';
+        const measureIdx = Math.floor((step / stepsPerBeat) / 4);
+        const anchorIsLeft =
+          handPref === 'left' ? true : handPref === 'right' ? false : measureIdx % 2 === 0;
+        const anchorPool = anchorIsLeft ? this.hands.left : this.hands.right;
+        const freePool = anchorIsLeft ? this.hands.right : this.hands.left;
+
+        // Anchor plays on beats / half-beats
+        const anchorStride = Math.max(1, Math.round(stepsPerBeat / 2));
+        if (step % anchorStride === 0) {
+          const anchorLane = anchorPool[(Math.floor(step / anchorStride) % 3 === 0 ? 0 : Math.min(1, anchorPool.length - 1))];
+          if (this.isLaneEligible(anchorLane, timeMs) && !usedThisStep.has(anchorLane)) {
+            notes.push(this.emitNote(anchorLane, timeMs, beatIndex, null, mirror));
+            usedThisStep.add(anchorLane);
+          }
+        }
+
+        // Opposite hand plays syncopated stairs / singles / occasional LNs
+        const eligibleFree = freePool.filter((l) => this.isLaneEligible(l, timeMs) && !usedThisStep.has(l));
+        if (eligibleFree.length > 0 && (step % 2 === 1 || this.rng.chance(0.7))) {
+          const pick = eligibleFree[step % eligibleFree.length];
+          const wantsHold = this.config.holdRatio > 0 && this.rng.chance(this.config.holdRatio * 0.7);
+          const endTimeMs = wantsHold
+            ? this.computeHoldEndTimeMs(timeMs, bpm, stepMs, maxHoldEndMs)
+            : null;
+          notes.push(this.emitNote(pick, timeMs, beatIndex, endTimeMs, mirror));
+          usedThisStep.add(pick);
+        }
+        continue;
+      }
+
+      // LN Shield & Release-to-Tap: crisp tap notes placed 1/16 beat after LN tails (respecting minReleaseGapMs)
+      if (this.activePattern === 'ln_shield') {
+        const eligible = this.getEligibleLanes(timeMs, usedThisStep);
+        if (eligible.length > 0 && step % Math.max(1, Math.round(stepsPerBeat)) === 0) {
+          const lnLane = this.pickBiasedLane(eligible);
+          const tailDelay = Math.max(stepMs, beatMs * 0.5);
+          const endRaw = timeMs + tailDelay;
+          if (endRaw < maxHoldEndMs - this.config.minReleaseGapMs - stepMs) {
+            notes.push(this.emitNote(lnLane, timeMs, beatIndex, endRaw, mirror));
+            usedThisStep.add(lnLane);
+
+            // Place a crisp release-to-tap shield note right after the LN tail
+            const shieldOffset = Math.max(this.config.minReleaseGapMs, beatMs / 4);
+            const shieldTimeMs = endRaw + shieldOffset;
+            if (shieldTimeMs < maxHoldEndMs - EPS) {
+              const targetShieldLane = this.rng.chance(0.6)
+                ? lnLane
+                : (lnLane + 1) % this.laneCount;
+              const shieldBeat = beatIndex + (shieldTimeMs - timeMs) / beatMs;
+              if (this.isLaneEligible(targetShieldLane, shieldTimeMs)) {
+                notes.push(this.emitNote(targetShieldLane, shieldTimeMs, shieldBeat, null, mirror));
+              }
+            }
+          } else {
+            notes.push(this.emitNote(lnLane, timeMs, beatIndex, null, mirror));
+            usedThisStep.add(lnLane);
+          }
+        } else if (eligible.length > 0 && this.rng.chance(0.45)) {
+          const tapLane = this.pickBiasedLane(eligible);
+          notes.push(this.emitNote(tapLane, timeMs, beatIndex, null, mirror));
+          usedThisStep.add(tapLane);
+        }
+        continue;
+      }
+
+      // Flams: controlled 1/32 or 1/48 micro-staggered 2-note grace flams and bracket rolls
+      if (this.activePattern === 'flams') {
+        const eligible = this.getEligibleLanes(timeMs, usedThisStep);
+        if (eligible.length === 0) continue;
+        const primary = this.pickBiasedLane(eligible.filter((l) => l !== this.lastLaneUsed).length > 0
+          ? eligible.filter((l) => l !== this.lastLaneUsed)
+          : eligible);
+        notes.push(this.emitNote(primary, timeMs, beatIndex, null, mirror));
+        usedThisStep.add(primary);
+
+        const isAccent = step % Math.max(1, Math.round(stepsPerBeat / 2)) === 0;
+        if (isAccent && this.rng.chance(0.55)) {
+          const graceDenom = this.rng.chance(0.5) ? 8 : 12; // 1/32 = 1/8 beat, 1/48 = 1/12 beat
+          const graceMs = beatMs / graceDenom;
+          const graceTime = timeMs + graceMs;
+          if (graceTime < maxHoldEndMs - EPS) {
+            const partnerPool = eligible.filter((l) => l !== primary && this.isLaneEligible(l, graceTime));
+            if (partnerPool.length > 0) {
+              const partner = this.pickBiasedLane(partnerPool);
+              const graceBeat = beatIndex + 1 / graceDenom;
+              notes.push(this.emitNote(partner, graceTime, graceBeat, null, mirror));
+            }
+          }
+        }
+        continue;
+      }
+
       let targetLanes: number[] = [];
 
       if (this.activePattern === 'stairs') {
@@ -630,6 +728,228 @@ export class PatternStreamGenerator {
     notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
     return notes;
   }
+}
+
+export interface HiitSegment {
+  startMs: number;
+  endMs: number;
+  phase: 'burst' | 'recover';
+  setIndex: number;
+  totalSets: number;
+}
+
+export interface HiitChartResult {
+  chart: Chart;
+  segments: HiitSegment[];
+}
+
+export function generateHiitStaminaChart(config: DrillConfig): HiitChartResult {
+  const laneCount: 4 | 6 = config.keyMode === '4K' ? 4 : 6;
+  const bpm = Math.max(60, Math.min(260, config.bpm));
+  const beatMs = 60000 / bpm;
+  const measureMs = beatMs * 4;
+  const burstBars = Math.max(4, Math.min(16, Math.round(config.hiitBurstBars ?? 8)));
+  const recoveryBars = Math.max(1, Math.min(4, Math.round(config.hiitRecoveryBars ?? 2)));
+  const sets = Math.max(4, Math.min(16, Math.round(config.hiitSets ?? 6)));
+
+  const burstGen = new PatternStreamGenerator({
+    ...config,
+    bpm,
+    minReleaseGapMs: Math.max(0, config.minReleaseGapMs),
+    holdRatio: Math.max(0, Math.min(0.8, config.holdRatio)),
+  });
+  const recoverGen = new PatternStreamGenerator({
+    ...config,
+    bpm,
+    patternType: 'stairs',
+    subdivision: 4, // sparse 1/4 beat recovery notes
+    holdRatio: 0,
+    chordDensity: 0,
+    minReleaseGapMs: Math.max(0, config.minReleaseGapMs),
+  });
+
+  const notes: ChartNote[] = [];
+  const segments: HiitSegment[] = [];
+  let cursorMs = 0;
+  let beatOffset = 0;
+  let totalMeasures = 0;
+
+  for (let s = 1; s <= sets; s++) {
+    const burstStart = cursorMs;
+    const burstDur = burstBars * measureMs;
+    const burstNotes = burstGen.generateBlock({
+      startTimeMs: burstStart,
+      measures: burstBars,
+      bpm,
+      beatOffset,
+      clampEndToBlock: true,
+    });
+    const minGap = Math.max(0, config.minReleaseGapMs);
+    for (const bn of burstNotes) {
+      if (bn.type === 'hold' && bn.endTimeMs > burstStart + burstDur - minGap) {
+        const clampedEnd = burstStart + burstDur - minGap;
+        if (clampedEnd - bn.timeMs >= 80) {
+          bn.endTimeMs = clampedEnd;
+        } else {
+          // Convert too-short trailing hold to tap to guarantee release gap across boundary
+          notes.push({
+            id: bn.id,
+            type: 'tap',
+            lane: bn.lane,
+            timeMs: bn.timeMs,
+            endTimeMs: bn.timeMs,
+            beatIndex: bn.beatIndex,
+          });
+          continue;
+        }
+      }
+      notes.push(bn);
+    }
+    segments.push({
+      startMs: burstStart,
+      endMs: burstStart + burstDur,
+      phase: 'burst',
+      setIndex: s,
+      totalSets: sets,
+    });
+    cursorMs += burstDur;
+    beatOffset += burstBars * 4;
+    totalMeasures += burstBars;
+
+    // Sparse recovery bars (skip after the final set)
+    if (s < sets) {
+      const recStart = cursorMs;
+      const recDur = recoveryBars * measureMs;
+      const recNotes = recoverGen.generateBlock({
+        startTimeMs: recStart,
+        measures: recoveryBars,
+        bpm,
+        beatOffset,
+        clampEndToBlock: true,
+      });
+      notes.push(...recNotes);
+      segments.push({
+        startMs: recStart,
+        endMs: recStart + recDur,
+        phase: 'recover',
+        setIndex: s,
+        totalSets: sets,
+      });
+      cursorMs += recDur;
+      beatOffset += recoveryBars * 4;
+      totalMeasures += recoveryBars;
+    }
+  }
+
+  notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  const { avgNps, peakNps } = calculateNpsMetrics(notes, cursorMs);
+
+  return {
+    chart: {
+      keyMode: config.keyMode as KeyMode,
+      laneCount,
+      bpm,
+      subdivision: config.subdivision,
+      durationMs: cursorMs,
+      measures: totalMeasures,
+      seed: config.seed,
+      mirror: config.mirror,
+      notes,
+      avgNps,
+      peakNps,
+    },
+    segments,
+  };
+}
+
+export interface BurstLadderCycle {
+  index: number;
+  startMs: number;
+  endMs: number;
+  bpm: number;
+}
+
+export interface BurstLadderChartResult {
+  chart: Chart;
+  cycles: BurstLadderCycle[];
+  peakBpm: number;
+}
+
+export function generateBurstLadderChart(config: DrillConfig): BurstLadderChartResult {
+  const laneCount: 4 | 6 = config.keyMode === '4K' ? 4 : 6;
+  const startBpm = Math.max(60, Math.min(260, config.bpm));
+  const maxBpm = Math.max(startBpm, Math.min(260, config.rampMaxBpm ?? startBpm + 30));
+  const stepBpm = Math.max(2, Math.min(5, Math.round(config.burstLadderStepBpm ?? 3)));
+  const burstNoteCount: 16 | 32 = config.burstLadderNotes === 32 ? 32 : 16;
+  const burstMeasures = burstNoteCount === 32 ? 2 : 1; // 16 x 1/16 = 1 measure, 32 x 1/16 = 2 measures
+
+  const notes: ChartNote[] = [];
+  const cycles: BurstLadderCycle[] = [];
+  let cursorMs = 0;
+  let beatOffset = 0;
+  let totalMeasures = 0;
+  let curBpm = startBpm;
+  let cycleIdx = 0;
+
+  while (curBpm <= maxBpm && cycleIdx < 24) {
+    cycleIdx++;
+    const beatMs = 60000 / curBpm;
+    const burstDur = burstMeasures * 4 * beatMs;
+    const restDur = 4 * beatMs; // 1-bar rest between bursts
+
+    const gen = new PatternStreamGenerator({
+      ...config,
+      bpm: curBpm,
+      subdivision: 16,
+      holdRatio: 0,
+      chordDensity: 0,
+      seed: `${config.seed}-bl-${cycleIdx}`,
+      minReleaseGapMs: Math.max(0, config.minReleaseGapMs),
+    });
+
+    const cycleNotes = gen.generateBlock({
+      startTimeMs: cursorMs,
+      measures: burstMeasures,
+      bpm: curBpm,
+      beatOffset,
+      clampEndToBlock: true,
+    });
+    notes.push(...cycleNotes);
+    cycles.push({
+      index: cycleIdx,
+      startMs: cursorMs,
+      endMs: cursorMs + burstDur + restDur,
+      bpm: curBpm,
+    });
+
+    cursorMs += burstDur + restDur;
+    beatOffset += (burstMeasures + 1) * 4;
+    totalMeasures += burstMeasures + 1;
+    if (curBpm >= maxBpm) break;
+    curBpm = Math.min(maxBpm, curBpm + stepBpm);
+  }
+
+  notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  const { avgNps, peakNps } = calculateNpsMetrics(notes, cursorMs);
+  const peakBpm = cycles.length > 0 ? cycles[cycles.length - 1].bpm : startBpm;
+
+  return {
+    chart: {
+      keyMode: config.keyMode as KeyMode,
+      laneCount,
+      bpm: startBpm,
+      subdivision: 16,
+      durationMs: cursorMs,
+      measures: totalMeasures,
+      seed: config.seed,
+      mirror: config.mirror,
+      notes,
+      avgNps,
+      peakNps,
+    },
+    cycles,
+    peakBpm,
+  };
 }
 
 export function generateChart(config: DrillConfig): Chart {

@@ -22,6 +22,19 @@ import type { ImportedChart } from './engine/parsers/types.ts';
 import { evaluateDanClear, type DanCourse } from './engine/danCourses.ts';
 import { recommendWeakSpotDrill } from './engine/weakSpot.ts';
 import {
+  createProfileFromCurrent,
+  deleteProfile,
+  duplicateProfile,
+  exportProfilesJson,
+  importProfilesJson,
+  loadProfilesStore,
+  renameProfile,
+  saveProfilesStore,
+  updateProfileWithCurrent,
+  type CurrentHardwareSnapshot,
+  type ProfilesStore,
+} from './engine/profiles.ts';
+import {
   buildAccuracyTimeline,
   buildReplayKey,
   computePbPaceDelta,
@@ -92,6 +105,7 @@ export default function App() {
   const [history, setHistory] = useState<DrillHistoryEntry[]>(() => loadDrillHistory());
   const [playlists, setPlaylists] = useState<WarmupPlaylist[]>(() => loadPlaylists());
   const [danClears, setDanClears] = useState<Record<string, DanClearRecord>>(() => loadDanClears());
+  const [profilesStore, setProfilesStore] = useState<ProfilesStore>(() => loadProfilesStore());
 
   // Imported chart & A-B loop state
   const [importedChart, setImportedChart] = useState<ImportedChart | null>(null);
@@ -635,9 +649,30 @@ export default function App() {
     setIsPaused(paused);
   }, []);
 
+  const applyAntiMindblock = useCallback(
+    (cfg: DrillConfig): DrillConfig => {
+      const cycle: Array<DrillConfig['laneShuffle']> = ['normal', 'mirror', 'random'];
+      const curIdx = cycle.indexOf(cfg.laneShuffle);
+      const nextShuffle = cycle[(curIdx + 1) % cycle.length];
+      let nextSeed = cfg.seed;
+      if (nextShuffle === 'random') {
+        const [base, suffix] = cfg.seed.split('#');
+        const nextNum = (Number.parseInt(suffix ?? '0', 10) || 0) + 1;
+        nextSeed = `${base}#${nextNum}`;
+      }
+      showToast(`Anti-Mindblock: ${nextShuffle.toUpperCase()} lanes`, 1800);
+      return { ...cfg, laneShuffle: nextShuffle, seed: nextSeed };
+    },
+    [showToast]
+  );
+
   const restartDrill = useCallback(() => {
+    if (drillConfig.antiMindblock) {
+      startDrill(applyAntiMindblock(drillConfig));
+      return;
+    }
     startDrill();
-  }, [startDrill]);
+  }, [drillConfig, applyAntiMindblock, startDrill]);
 
   // Global drag-and-drop for .osu / .sm files anywhere on the app
   useEffect(() => {
@@ -773,6 +808,16 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        setVisual((v) => {
+          const next = !v.zenMode;
+          showToast(next ? 'Zen Mode: ON (HUD Hidden)' : 'Zen Mode: OFF');
+          return { ...v, zenMode: next };
+        });
+        return;
+      }
+
       if (e.code === 'Comma' && !isPlaying) {
         e.preventDefault();
         setSettingsOpen((o) => !o);
@@ -804,7 +849,12 @@ export default function App() {
 
   const handleRetrySameSeed = () => {
     if (!latestResult) return;
-    startDrill({ ...latestResult.configSnapshot });
+    const baseCfg = { ...latestResult.configSnapshot };
+    if (baseCfg.antiMindblock || drillConfig.antiMindblock) {
+      startDrill(applyAntiMindblock({ ...baseCfg, antiMindblock: true }));
+      return;
+    }
+    startDrill(baseCfg);
   };
 
   const handleMirrorRetry = () => {
@@ -829,6 +879,51 @@ export default function App() {
   const handlePreviewHitsound = useCallback((pack: HitsoundPack) => {
     clockRef.current?.triggerHitsound(pack);
   }, []);
+
+  const getCurrentHardwareSnapshot = useCallback(
+    (): CurrentHardwareSnapshot => ({
+      keybinds,
+      audioOffsetMs: audio.audioOffsetMs,
+      visualOffsetMs: visual.visualOffsetMs,
+      scrollWindowMs: visual.scrollWindowMs,
+      autoResize: visual.autoResize,
+      playfieldScale: visual.playfieldScale,
+      laneWidthPx: visual.laneWidthPx,
+      receptorPositionPct: visual.receptorPositionPct,
+      noteStyle: visual.noteStyle,
+    }),
+    [keybinds, audio.audioOffsetMs, visual]
+  );
+
+  const commitProfiles = useCallback((next: ProfilesStore) => {
+    setProfilesStore(next);
+    saveProfilesStore(next);
+  }, []);
+
+  const handleSelectProfile = useCallback(
+    (id: string) => {
+      const target = profilesStore.profiles.find((p) => p.id === id);
+      if (!target) return;
+      commitProfiles({ ...profilesStore, activeProfileId: id });
+      setKeybinds({
+        '4K': [...target.keybinds['4K']] as [string, string, string, string],
+        '6K': [...target.keybinds['6K']] as [string, string, string, string, string, string],
+      });
+      setAudio((a) => ({ ...a, audioOffsetMs: target.audioOffsetMs }));
+      setVisual((v) => ({
+        ...v,
+        visualOffsetMs: target.visualOffsetMs,
+        scrollWindowMs: target.scrollWindowMs,
+        autoResize: target.autoResize,
+        playfieldScale: target.playfieldScale,
+        laneWidthPx: target.laneWidthPx,
+        receptorPositionPct: target.receptorPositionPct,
+        noteStyle: target.noteStyle,
+      }));
+      showToast(`Profile: ${target.name}`, 1800);
+    },
+    [profilesStore, commitProfiles, showToast]
+  );
 
   return (
     <div className="h-[100dvh] w-screen safe-shell flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
@@ -872,6 +967,19 @@ export default function App() {
         <div className="flex items-center gap-1.5 shrink-0">
           {!isPlaying ? (
             <>
+              <select
+                value={profilesStore.activeProfileId}
+                onChange={(e) => handleSelectProfile(e.target.value)}
+                aria-label="Switch hardware profile"
+                title="Hardware Profile"
+                className="hidden xl:inline-flex rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-2 py-1.5 text-xs font-medium text-slate-200 focus:outline-none focus:border-cyan-500 max-w-[140px]"
+              >
+                {profilesStore.profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 onClick={() => setImportOpen(true)}
@@ -1074,6 +1182,40 @@ export default function App() {
         onOpenCalibration={() => setCalibrationOpen(true)}
         onOpenKeyboardTester={() => setKeyboardTestOpen(true)}
         onPreviewHitsound={handlePreviewHitsound}
+        profilesStore={profilesStore}
+        onSelectProfile={handleSelectProfile}
+        onSaveToActiveProfile={() => {
+          commitProfiles(
+            updateProfileWithCurrent(
+              profilesStore,
+              profilesStore.activeProfileId,
+              getCurrentHardwareSnapshot()
+            )
+          );
+        }}
+        onCreateProfile={(name) => {
+          const created = createProfileFromCurrent(name, getCurrentHardwareSnapshot());
+          commitProfiles({
+            activeProfileId: created.id,
+            profiles: [...profilesStore.profiles, created],
+          });
+        }}
+        onRenameProfile={(id, name) => {
+          commitProfiles(renameProfile(profilesStore, id, name));
+        }}
+        onDuplicateProfile={(id) => {
+          commitProfiles(duplicateProfile(profilesStore, id));
+        }}
+        onDeleteProfile={(id) => {
+          commitProfiles(deleteProfile(profilesStore, id));
+        }}
+        onExportProfiles={() => exportProfilesJson(profilesStore)}
+        onImportProfiles={(json) => {
+          const res = importProfilesJson(json, profilesStore);
+          if (!res.ok) return { ok: false, error: res.error };
+          commitProfiles(res.store);
+          return { ok: true, count: res.importedCount };
+        }}
       />
 
       <CalibrationModal
@@ -1117,6 +1259,11 @@ export default function App() {
       <ResultsModal
         result={latestResult}
         keybinds={keybinds}
+        currentAudioOffsetMs={audio.audioOffsetMs}
+        onApplyAudioOffset={(newMs) => {
+          setAudio((a) => ({ ...a, audioOffsetMs: newMs }));
+          showToast(`Audio Offset set to ${newMs > 0 ? `+${newMs}` : newMs} ms`, 1800);
+        }}
         canWatchReplay={lastRunReplayRef.current !== null && lastRunReplayRef.current.events.length > 0}
         onWatchReplay={handleWatchReplay}
         onRetrySameSeed={handleRetrySameSeed}

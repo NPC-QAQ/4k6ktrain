@@ -3,6 +3,10 @@ import {
   type ChordSyncStats,
   type DrillConfig,
   type DrillResult,
+  type DwellBucket,
+  type DwellStats,
+  type FatigueBucket,
+  type FatigueCurveStats,
   type Grade,
   type HitRecord,
   type JudgementCounts,
@@ -10,6 +14,7 @@ import {
   type LnSplitStats,
 } from '../types/index.ts';
 import { JUDGEMENT_WEIGHTS } from './judgement.ts';
+import { estimateConfigDifficulty } from './difficulty.ts';
 
 export function computeAccuracy(judgements: JudgementCounts): number {
   const total =
@@ -226,6 +231,101 @@ export function buildHitErrorHistogram(
   return bins;
 }
 
+/**
+ * Chronological fatigue / timing-drift curve bucketed into up to 10 slices.
+ */
+export function computeFatigueCurve(
+  hits: readonly HitRecord[],
+  durationMs: number,
+  bucketCount = 10
+): FatigueCurveStats {
+  const timedHits = hits.filter(
+    (h) => h.errorMs !== null && Number.isFinite(h.errorMs)
+  );
+  if (timedHits.length === 0) {
+    return {
+      buckets: [],
+      firstHalfMeanMs: 0,
+      secondHalfMeanMs: 0,
+      driftDeltaMs: 0,
+      firstHalfUr: 0,
+      secondHalfUr: 0,
+    };
+  }
+
+  const maxT = Math.max(durationMs, ...timedHits.map((h) => h.targetTimeMs), 1000);
+  const effectiveBuckets = Math.max(2, Math.min(bucketCount, timedHits.length >= 20 ? bucketCount : 4));
+  const sliceMs = maxT / effectiveBuckets;
+
+  const grouped: HitRecord[][] = Array.from({ length: effectiveBuckets }, () => []);
+  for (const h of timedHits) {
+    const idx = Math.max(0, Math.min(effectiveBuckets - 1, Math.floor(h.targetTimeMs / sliceMs)));
+    grouped[idx].push(h);
+  }
+
+  const buckets: FatigueBucket[] = grouped.map((list, idx) => ({
+    index: idx,
+    startMs: idx * sliceMs,
+    endMs: (idx + 1) * sliceMs,
+    label: `${Math.round((idx / effectiveBuckets) * 100)}%`,
+    count: list.length,
+    meanOffsetMs: computeMeanOffset(list),
+    unstableRate: computeUnstableRate(list),
+  }));
+
+  const halfMs = maxT / 2;
+  const firstHalf = timedHits.filter((h) => h.targetTimeMs < halfMs);
+  const secondHalf = timedHits.filter((h) => h.targetTimeMs >= halfMs);
+  const firstHalfMeanMs = computeMeanOffset(firstHalf);
+  const secondHalfMeanMs = computeMeanOffset(secondHalf);
+
+  return {
+    buckets,
+    firstHalfMeanMs,
+    secondHalfMeanMs,
+    driftDeltaMs: secondHalfMeanMs - firstHalfMeanMs,
+    firstHalfUr: computeUnstableRate(firstHalf),
+    secondHalfUr: computeUnstableRate(secondHalf),
+  };
+}
+
+/**
+ * Tap keystroke dwell-time histogram (<30ms, 30-50ms, 50-70ms, 70-100ms, 100ms+).
+ * Strictly counts tap notes only (ignores hold LNs).
+ */
+export function computeDwellStats(hits: readonly HitRecord[]): DwellStats {
+  const buckets: DwellBucket[] = [
+    { label: '<30ms', minMs: 0, maxMs: 30, count: 0 },
+    { label: '30–50ms', minMs: 30, maxMs: 50, count: 0 },
+    { label: '50–70ms', minMs: 50, maxMs: 70, count: 0 },
+    { label: '70–100ms', minMs: 70, maxMs: 100, count: 0 },
+    { label: '100ms+', minMs: 100, maxMs: Infinity, count: 0 },
+  ];
+
+  const values: number[] = [];
+  for (const h of hits) {
+    if (h.part !== 'tap') continue;
+    if (typeof h.dwellMs !== 'number' || !Number.isFinite(h.dwellMs) || h.dwellMs < 0) continue;
+    values.push(h.dwellMs);
+    for (const b of buckets) {
+      if (h.dwellMs >= b.minMs && h.dwellMs < b.maxMs) {
+        b.count += 1;
+        break;
+      }
+    }
+  }
+
+  if (values.length === 0) {
+    return { sampleCount: 0, meanMs: 0, medianMs: 0, buckets };
+  }
+  values.sort((a, b) => a - b);
+  const meanMs = values.reduce((a, b) => a + b, 0) / values.length;
+  const mid = Math.floor(values.length / 2);
+  const medianMs = values.length % 2 === 0 ? (values[mid - 1] + values[mid]) / 2 : values[mid];
+
+  return { sampleCount: values.length, meanMs, medianMs, buckets };
+}
+
 export function buildDrillResult(params: {
   config: DrillConfig;
   hitLog: readonly HitRecord[];
@@ -266,6 +366,14 @@ export function buildDrillResult(params: {
   const unstableRate = computeUnstableRate(hitLog);
   const chordSync = computeChordSyncSpread(hitLog);
   const lnSplit = computeLnHeadTailSplit(hitLog);
+  const fatigueCurve = computeFatigueCurve(hitLog, durationMs);
+  const dwellStats = computeDwellStats(hitLog);
+  let difficultyRating;
+  try {
+    difficultyRating = estimateConfigDifficulty(config);
+  } catch {
+    difficultyRating = undefined;
+  }
   const laneCount: 4 | 6 = config.keyMode === '4K' ? 4 : 6;
   const laneStats = computePerLaneStats(hitLog, laneCount);
 
@@ -298,6 +406,9 @@ export function buildDrillResult(params: {
     unstableRate,
     chordSync,
     lnSplit,
+    fatigueCurve,
+    dwellStats,
+    difficultyRating,
     laneStats,
     hitLog: [...hitLog],
     configSnapshot: {
