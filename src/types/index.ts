@@ -89,8 +89,8 @@ export interface VisualSettings {
   scrollWindowMs: number; // 300 to 1200
   scrollDirection: ScrollDirection;
   autoResize: boolean; // automatically scales playfield to current viewport
-  playfieldScale: number; // 0.6 to 1.4 multiplier when autoResize is enabled
-  laneWidthPx: number; // 48 to 96 manual lane width when autoResize is disabled
+  playfieldScale: number; // 0.5 to 1.6 multiplier when autoResize is enabled
+  laneWidthPx: number; // 36 to 180 manual lane width when autoResize is disabled
   noteStyle: NoteStyle;
   receptorPositionPct: number; // 55 to 95 (% from top for downscroll, mirrored for upscroll)
   playingBarHeightPx: number; // 8 to 36 thickness of receptor/playing bar & bar-style notes

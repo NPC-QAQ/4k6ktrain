@@ -137,4 +137,62 @@ describe('Phase 1: High-Res & Multi-Ratio Mobile Layout Solver', () => {
       }
     }
   });
+
+  it('scales playfieldScale (0.5–1.6) and manual laneWidthPx (36–180) monotonically without overflow', () => {
+    const testViewports: Array<[number, number]> = [
+      [390, 844],
+      [1920, 1080],
+      [3840, 2160],
+    ];
+    const scales = [0.5, 0.75, 1.0, 1.3, 1.6];
+    const manualWidths = [36, 68, 110, 150, 180];
+
+    for (const [width, height] of testViewports) {
+      for (const laneCount of LANE_COUNTS) {
+        let prevScaledWidth = 0;
+        let firstScaledWidth = 0;
+        for (const scale of scales) {
+          const layout = computePlayfieldLayout({
+            width,
+            height,
+            laneCount,
+            visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: true, playfieldScale: scale },
+          });
+          const tag = `auto ${width}x${height} ${laneCount}K scale=${scale}`;
+          expect(layout.laneWidth, tag).toBeGreaterThanOrEqual(prevScaledWidth);
+          expect(layout.fieldLeft, tag).toBeGreaterThanOrEqual(0);
+          expect(layout.fieldRight, tag).toBeLessThanOrEqual(width);
+          expect(layout.errorBarLeft, tag).toBeGreaterThanOrEqual(0);
+          expect(layout.errorBarLeft + layout.errorBarWidth, tag).toBeLessThanOrEqual(width);
+          if (scale === scales[0]) firstScaledWidth = layout.laneWidth;
+          prevScaledWidth = layout.laneWidth;
+        }
+        expect(prevScaledWidth, `auto widen ${width}x${height} ${laneCount}K`).toBeGreaterThan(
+          firstScaledWidth
+        );
+
+        let prevManualWidth = 0;
+        let firstManualWidth = 0;
+        for (const lw of manualWidths) {
+          const layout = computePlayfieldLayout({
+            width,
+            height,
+            laneCount,
+            visual: { ...DEFAULT_VISUAL_SETTINGS, autoResize: false, laneWidthPx: lw },
+          });
+          const tag = `manual ${width}x${height} ${laneCount}K lw=${lw}`;
+          expect(layout.laneWidth, tag).toBeGreaterThanOrEqual(prevManualWidth);
+          expect(layout.fieldLeft, tag).toBeGreaterThanOrEqual(0);
+          expect(layout.fieldRight, tag).toBeLessThanOrEqual(width);
+          expect(layout.errorBarLeft, tag).toBeGreaterThanOrEqual(0);
+          expect(layout.errorBarLeft + layout.errorBarWidth, tag).toBeLessThanOrEqual(width);
+          if (lw === manualWidths[0]) firstManualWidth = layout.laneWidth;
+          prevManualWidth = layout.laneWidth;
+        }
+        expect(prevManualWidth, `manual widen ${width}x${height} ${laneCount}K`).toBeGreaterThan(
+          firstManualWidth
+        );
+      }
+    }
+  });
 });

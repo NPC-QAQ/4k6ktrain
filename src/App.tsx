@@ -531,10 +531,12 @@ export default function App() {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <ConfigDrawer
           config={drillConfig}
+          visual={visual}
           isOpen={configOpen}
           isPlaying={isPlaying}
           onToggleOpen={() => setConfigOpen((o) => !o)}
           onChange={setDrillConfig}
+          onChangeVisual={setVisual}
         />
 
         <main className="flex-1 min-w-0 min-h-0 relative">

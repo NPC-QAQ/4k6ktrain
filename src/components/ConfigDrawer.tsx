@@ -1,20 +1,53 @@
-import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import {
+  DEFAULT_VISUAL_SETTINGS,
   getPatternLabel,
   type BasePatternType,
   type DrillConfig,
+  type NoteStyle,
   type PatternType,
   type Subdivision,
   type TrainingMode,
+  type VisualSettings,
 } from '../types/index.ts';
 import { generateRandomSeedString } from '../engine/prng.ts';
 
 interface ConfigDrawerProps {
   config: DrillConfig;
+  visual: VisualSettings;
   isOpen: boolean;
   isPlaying: boolean;
   onToggleOpen: () => void;
   onChange: (updater: (prev: DrillConfig) => DrillConfig) => void;
+  onChangeVisual: (updater: (prev: VisualSettings) => VisualSettings) => void;
+}
+
+const NOTE_DESIGN_OPTIONS: Array<{ id: NoteStyle; label: string }> = [
+  { id: 'bars', label: 'Tabs' },
+  { id: 'circles', label: 'Circles' },
+  { id: 'arrows', label: 'Arrows' },
+];
+
+function NoteDesignIcon({ style }: { style: NoteStyle }) {
+  if (style === 'bars') {
+    return (
+      <svg viewBox="0 0 20 12" className="w-4 h-3 shrink-0" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="17" height="7" rx="2" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (style === 'circles') {
+    return (
+      <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+      <path d="M8 2.2 13.5 8 10.2 8 10.2 13.8 5.8 13.8 5.8 8 2.5 8Z" fill="currentColor" />
+    </svg>
+  );
 }
 
 const PATTERN_OPTIONS: PatternType[] = [
@@ -38,10 +71,12 @@ const BASE_PATTERN_KEYS: BasePatternType[] = [
 
 export function ConfigDrawer({
   config,
+  visual,
   isOpen,
   isPlaying,
   onToggleOpen,
   onChange,
+  onChangeVisual,
 }: ConfigDrawerProps) {
   const collapsed = !isOpen || isPlaying;
 
@@ -437,6 +472,108 @@ export function ConfigDrawer({
             />
           </div>
         )}
+
+        {/* Track & Notes */}
+        <div className="space-y-3 pt-2 border-t border-slate-800">
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Note Design
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {NOTE_DESIGN_OPTIONS.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onChangeVisual((v) => ({ ...v, noteStyle: id }))}
+                  className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                    visual.noteStyle === id
+                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
+                      : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-slate-200'
+                  }`}
+                >
+                  <NoteDesignIcon style={id} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-slate-400">
+                Track Width
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono font-semibold text-cyan-300 tabular-nums">
+                  {visual.autoResize
+                    ? `${Math.round(visual.playfieldScale * 100)}%`
+                    : `${visual.laneWidthPx} px`}
+                </span>
+                {visual.autoResize
+                  ? Math.abs(visual.playfieldScale - DEFAULT_VISUAL_SETTINGS.playfieldScale) >
+                      0.001 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeVisual((v) => ({
+                            ...v,
+                            playfieldScale: DEFAULT_VISUAL_SETTINGS.playfieldScale,
+                          }))
+                        }
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 hover:text-cyan-300 border border-slate-700 transition-colors"
+                        title="Reset track width to 100%"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        Reset
+                      </button>
+                    )
+                  : visual.laneWidthPx !== DEFAULT_VISUAL_SETTINGS.laneWidthPx && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeVisual((v) => ({
+                            ...v,
+                            laneWidthPx: DEFAULT_VISUAL_SETTINGS.laneWidthPx,
+                          }))
+                        }
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 hover:text-cyan-300 border border-slate-700 transition-colors"
+                        title="Reset lane width to 68 px"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                        Reset
+                      </button>
+                    )}
+              </div>
+            </div>
+            {visual.autoResize ? (
+              <input
+                type="range"
+                min={0.5}
+                max={1.6}
+                step={0.02}
+                value={visual.playfieldScale}
+                onChange={(e) =>
+                  onChangeVisual((v) => ({ ...v, playfieldScale: Number(e.target.value) }))
+                }
+                className="w-full"
+                aria-label="Track width scale"
+              />
+            ) : (
+              <input
+                type="range"
+                min={36}
+                max={180}
+                step={2}
+                value={visual.laneWidthPx}
+                onChange={(e) =>
+                  onChangeVisual((v) => ({ ...v, laneWidthPx: Number(e.target.value) }))
+                }
+                className="w-full"
+                aria-label="Track width in pixels"
+              />
+            )}
+          </div>
+        </div>
 
         {/* Mirror & Seed */}
         <div className="space-y-2 pt-2 border-t border-slate-800">

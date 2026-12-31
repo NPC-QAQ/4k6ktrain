@@ -171,20 +171,24 @@ export function SettingsDrawer({
               </div>
 
               <div className="space-y-1.5">
-                <span className="text-xs text-slate-300 font-medium">Note Style</span>
+                <span className="text-xs text-slate-300 font-medium">Note Design</span>
                 <div className="grid grid-cols-3 gap-2">
-                  {(['bars', 'circles', 'arrows'] as NoteStyle[]).map((style) => (
+                  {([
+                    ['bars', 'Tabs'],
+                    ['circles', 'Circles'],
+                    ['arrows', 'Arrows'],
+                  ] as Array<[NoteStyle, string]>).map(([style, label]) => (
                     <button
                       key={style}
                       type="button"
                       onClick={() => onChangeVisual((v) => ({ ...v, noteStyle: style }))}
-                      className={`py-2 rounded-lg text-xs font-semibold capitalize border transition-colors ${
+                      className={`py-2 rounded-lg text-xs font-semibold border transition-colors ${
                         visual.noteStyle === style
                           ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
                           : 'bg-slate-800 border-slate-700 text-slate-400'
                       }`}
                     >
-                      {style}
+                      {label}
                     </button>
                   ))}
                 </div>
@@ -221,16 +225,16 @@ export function SettingsDrawer({
                 {visual.autoResize ? (
                   <div className="space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-slate-300 font-medium">Playfield Scale</span>
+                      <span className="text-slate-300 font-medium">Track Width (Scale)</span>
                       <span className="font-mono text-cyan-300 tabular-nums">
                         {Math.round(visual.playfieldScale * 100)}%
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={0.6}
-                      max={1.4}
-                      step={0.05}
+                      min={0.5}
+                      max={1.6}
+                      step={0.02}
                       value={visual.playfieldScale}
                       onChange={(e) =>
                         onChangeVisual((v) => ({ ...v, playfieldScale: Number(e.target.value) }))
@@ -241,15 +245,15 @@ export function SettingsDrawer({
                 ) : (
                   <div className="space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-slate-300 font-medium">Manual Lane Width</span>
+                      <span className="text-slate-300 font-medium">Track Width (Lane px)</span>
                       <span className="font-mono text-slate-300 tabular-nums">
                         {visual.laneWidthPx} px
                       </span>
                     </div>
                     <input
                       type="range"
-                      min={48}
-                      max={96}
+                      min={36}
+                      max={180}
                       step={2}
                       value={visual.laneWidthPx}
                       onChange={(e) =>

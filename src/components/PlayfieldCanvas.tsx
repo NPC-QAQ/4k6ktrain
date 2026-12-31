@@ -56,6 +56,11 @@ export function PlayfieldCanvas({
     dragging: false,
     pointerId: null,
   });
+  const widthDragRef = useRef<{ hovered: boolean; dragging: boolean; pointerId: number | null }>({
+    hovered: false,
+    dragging: false,
+    pointerId: null,
+  });
   const touchLanesRef = useRef<Map<number, number>>(new Map());
 
   const propsRef = useRef({
@@ -139,10 +144,19 @@ export function PlayfieldCanvas({
       }
 
       const showHandles = (!hud.isPlaying || hud.isPaused) && !p.modalOpen;
-      if (!showHandles && (barDragRef.current.hovered || barDragRef.current.dragging)) {
+      if (
+        !showHandles &&
+        (barDragRef.current.hovered ||
+          barDragRef.current.dragging ||
+          widthDragRef.current.hovered ||
+          widthDragRef.current.dragging)
+      ) {
         barDragRef.current.hovered = false;
         barDragRef.current.dragging = false;
         barDragRef.current.pointerId = null;
+        widthDragRef.current.hovered = false;
+        widthDragRef.current.dragging = false;
+        widthDragRef.current.pointerId = null;
         canvas.style.cursor = 'default';
       }
 
@@ -164,6 +178,10 @@ export function PlayfieldCanvas({
           showHandles,
           hovered: barDragRef.current.hovered,
           dragging: barDragRef.current.dragging,
+        },
+        trackWidthDrag: {
+          hovered: widthDragRef.current.hovered,
+          dragging: widthDragRef.current.dragging,
         },
         perfNowMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       });
@@ -207,6 +225,44 @@ export function PlayfieldCanvas({
     return hitX && hitY;
   };
 
+  const isOnTrackBorder = (x: number, y: number): boolean => {
+    if (isOnBarHandle(x, y)) return false;
+    const layout = getCurrentLayout();
+    if (y < layout.topBarHeight || y > cssSizeRef.current.height) return false;
+    return Math.abs(x - layout.fieldLeft) <= 12 || Math.abs(x - layout.fieldRight) <= 12;
+  };
+
+  const updateWidthFromX = (x: number) => {
+    const p = propsRef.current;
+    const width = cssSizeRef.current.width;
+    const height = cssSizeRef.current.height;
+    const laneCount: 4 | 6 = p.keyMode === '4K' ? 4 : 6;
+    const centerX = width / 2;
+    const desiredLaneWidth = Math.max(24, (Math.abs(x - centerX) * 2) / laneCount);
+
+    if (p.visual.autoResize) {
+      const baseLayout = computePlayfieldLayout({
+        width,
+        height,
+        laneCount,
+        visual: { ...p.visual, playfieldScale: 1 },
+      });
+      const rawScale = desiredLaneWidth / Math.max(1, baseLayout.laneWidth);
+      const snapped = Math.round(clamp(rawScale, 0.5, 1.6) / 0.02) * 0.02;
+      const nextScale = Number(snapped.toFixed(2));
+      p.onChangeVisual((prev) =>
+        Math.abs(prev.playfieldScale - nextScale) < 0.001
+          ? prev
+          : { ...prev, playfieldScale: nextScale }
+      );
+    } else {
+      const snapped = Math.round(clamp(desiredLaneWidth, 36, 180) / 2) * 2;
+      p.onChangeVisual((prev) =>
+        prev.laneWidthPx === snapped ? prev : { ...prev, laneWidthPx: snapped }
+      );
+    }
+  };
+
   const updatePositionFromY = (y: number) => {
     const p = propsRef.current;
     const h = Math.max(1, cssSizeRef.current.height);
@@ -240,9 +296,23 @@ export function PlayfieldCanvas({
       barDragRef.current.dragging = true;
       barDragRef.current.hovered = true;
       barDragRef.current.pointerId = e.pointerId;
+      widthDragRef.current.hovered = false;
       e.currentTarget.setPointerCapture(e.pointerId);
       e.currentTarget.style.cursor = 'ns-resize';
       updatePositionFromY(y);
+      return;
+    }
+
+    // 1b. Direct drag-to-resize track outer borders when stopped or paused
+    if (canDragBar && isOnTrackBorder(x, y)) {
+      e.preventDefault();
+      widthDragRef.current.dragging = true;
+      widthDragRef.current.hovered = true;
+      widthDragRef.current.pointerId = e.pointerId;
+      barDragRef.current.hovered = false;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.style.cursor = 'ew-resize';
+      updateWidthFromX(x);
       return;
     }
 
@@ -276,13 +346,26 @@ export function PlayfieldCanvas({
       return;
     }
 
+    if (widthDragRef.current.dragging && widthDragRef.current.pointerId === e.pointerId) {
+      e.preventDefault();
+      updateWidthFromX(x);
+      return;
+    }
+
     const canDragBar = (!hud.isPlaying || hud.isPaused) && !p.modalOpen;
     if (canDragBar && e.pointerType !== 'touch') {
-      const over = isOnBarHandle(x, y);
-      barDragRef.current.hovered = over;
-      e.currentTarget.style.cursor = over ? 'ns-resize' : 'default';
-    } else if (!barDragRef.current.dragging) {
+      const overBar = isOnBarHandle(x, y);
+      const overBorder = !overBar && isOnTrackBorder(x, y);
+      barDragRef.current.hovered = overBar;
+      widthDragRef.current.hovered = overBorder;
+      e.currentTarget.style.cursor = overBar
+        ? 'ns-resize'
+        : overBorder
+        ? 'ew-resize'
+        : 'default';
+    } else if (!barDragRef.current.dragging && !widthDragRef.current.dragging) {
       barDragRef.current.hovered = false;
+      widthDragRef.current.hovered = false;
       e.currentTarget.style.cursor = 'default';
     }
   };
@@ -295,9 +378,26 @@ export function PlayfieldCanvas({
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
       const { x, y } = getLocalCoords(e);
-      const over = isOnBarHandle(x, y);
-      barDragRef.current.hovered = over;
-      e.currentTarget.style.cursor = over ? 'ns-resize' : 'default';
+      const overBar = isOnBarHandle(x, y);
+      const overBorder = !overBar && isOnTrackBorder(x, y);
+      barDragRef.current.hovered = overBar;
+      widthDragRef.current.hovered = overBorder;
+      e.currentTarget.style.cursor = overBar ? 'ns-resize' : overBorder ? 'ew-resize' : 'default';
+      return;
+    }
+
+    if (widthDragRef.current.dragging && widthDragRef.current.pointerId === e.pointerId) {
+      widthDragRef.current.dragging = false;
+      widthDragRef.current.pointerId = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      const { x, y } = getLocalCoords(e);
+      const overBar = isOnBarHandle(x, y);
+      const overBorder = !overBar && isOnTrackBorder(x, y);
+      barDragRef.current.hovered = overBar;
+      widthDragRef.current.hovered = overBorder;
+      e.currentTarget.style.cursor = overBar ? 'ns-resize' : overBorder ? 'ew-resize' : 'default';
       return;
     }
 
@@ -307,8 +407,9 @@ export function PlayfieldCanvas({
   };
 
   const handlePointerLeave = () => {
-    if (!barDragRef.current.dragging) {
+    if (!barDragRef.current.dragging && !widthDragRef.current.dragging) {
       barDragRef.current.hovered = false;
+      widthDragRef.current.hovered = false;
       if (canvasRef.current) canvasRef.current.style.cursor = 'default';
     }
   };
@@ -320,6 +421,10 @@ export function PlayfieldCanvas({
     const { x, y } = getLocalCoords(e);
     if (isOnBarHandle(x, y)) {
       p.onChangeVisual((prev) => ({ ...prev, receptorPositionPct: 84 }));
+    } else if (isOnTrackBorder(x, y)) {
+      p.onChangeVisual((prev) =>
+        prev.autoResize ? { ...prev, playfieldScale: 1.0 } : { ...prev, laneWidthPx: 68 }
+      );
     }
   };
 

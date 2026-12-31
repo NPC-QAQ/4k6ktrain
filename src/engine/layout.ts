@@ -101,12 +101,12 @@ export function computePlayfieldLayout(params: {
     if (deviceClass === 'mobile_portrait') {
       const widthRatio = laneCount === 6 ? 0.96 : 0.92;
       baseLaneWidth = clamp((width * widthRatio) / laneCount, 36, 112);
-      maxScaledLane = 130;
+      maxScaledLane = 150;
     } else if (deviceClass === 'mobile_landscape') {
       // Drive from width instead of short landscape height so lanes stay thumb-friendly
       const widthRatio = laneCount === 6 ? 0.78 : 0.64;
       baseLaneWidth = clamp((width * widthRatio) / laneCount, 46, 112);
-      maxScaledLane = 130;
+      maxScaledLane = 150;
     } else if (deviceClass === 'tablet') {
       const isPortrait = height > width;
       const widthRatio = isPortrait
@@ -117,7 +117,7 @@ export function computePlayfieldLayout(params: {
         ? 0.72
         : 0.6;
       baseLaneWidth = clamp((width * widthRatio) / laneCount, 48, 136);
-      maxScaledLane = 160;
+      maxScaledLane = 190;
     } else if (deviceClass === 'uhd') {
       const heightDriven = height * (laneCount === 4 ? 0.095 : 0.078);
       const widthDriven = (width * (laneCount === 4 ? 0.36 : 0.42)) / laneCount;
@@ -132,13 +132,13 @@ export function computePlayfieldLayout(params: {
       const heightDriven = height * (laneCount === 4 ? 0.095 : 0.078);
       const widthDriven = (width * 0.42) / laneCount;
       baseLaneWidth = clamp(Math.min(heightDriven, widthDriven), 44, 112);
-      maxScaledLane = 140;
+      maxScaledLane = 180;
     }
 
-    const scale = clamp(visual.playfieldScale, 0.6, 1.4);
+    const scale = clamp(visual.playfieldScale, 0.5, 1.6);
     laneWidth = clamp(baseLaneWidth * scale, 24, Math.min(maxScaledLane, maxFieldWidth / laneCount));
   } else {
-    laneWidth = Math.min(clamp(visual.laneWidthPx, 36, 120), maxFieldWidth / laneCount);
+    laneWidth = Math.min(clamp(visual.laneWidthPx, 36, 180), maxFieldWidth / laneCount);
   }
 
   laneWidth = Math.floor(laneWidth);

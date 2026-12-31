@@ -55,8 +55,8 @@ export function loadPersistedSettings(): PersistedSettings {
           ? rawVisual.autoResize
           : fallback.visual.autoResize,
       scrollWindowMs: clampNum(rawVisual.scrollWindowMs, 300, 1200, fallback.visual.scrollWindowMs),
-      playfieldScale: clampNum(rawVisual.playfieldScale, 0.6, 1.4, fallback.visual.playfieldScale),
-      laneWidthPx: clampNum(rawVisual.laneWidthPx, 48, 96, fallback.visual.laneWidthPx),
+      playfieldScale: clampNum(rawVisual.playfieldScale, 0.5, 1.6, fallback.visual.playfieldScale),
+      laneWidthPx: clampNum(rawVisual.laneWidthPx, 36, 180, fallback.visual.laneWidthPx),
       receptorPositionPct: clampNum(
         rawVisual.receptorPositionPct,
         55,

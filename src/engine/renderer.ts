@@ -17,6 +17,11 @@ export interface PlayfieldBarDragState {
   dragging: boolean;
 }
 
+export interface PlayfieldTrackWidthDragState {
+  hovered: boolean;
+  dragging: boolean;
+}
+
 export interface PlayfieldRenderState {
   songTimeMs: number;
   bpm: number;
@@ -32,6 +37,7 @@ export interface PlayfieldRenderState {
   rampLabel?: string | null;
   toastText?: string | null;
   barDrag?: PlayfieldBarDragState;
+  trackWidthDrag?: PlayfieldTrackWidthDragState;
   perfNowMs: number;
 }
 
@@ -145,6 +151,33 @@ function drawDragGrip(
   ctx.restore();
 }
 
+function drawVerticalResizeGrip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  active: boolean
+): void {
+  ctx.save();
+  drawRoundedRect(ctx, cx - 6, cy - 18, 12, 36, 5);
+  ctx.fillStyle = active ? 'rgba(6, 182, 212, 0.34)' : 'rgba(15, 23, 42, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = active ? 'rgba(34, 211, 238, 0.95)' : 'rgba(100, 116, 139, 0.55)';
+  ctx.lineWidth = active ? 1.5 : 1;
+  ctx.stroke();
+
+  // Vertical double grip lines (‖)
+  ctx.strokeStyle = active ? '#e0f2fe' : '#94a3b8';
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  for (const dx of [-2, 2]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + dx, cy - 7);
+    ctx.lineTo(cx + dx, cy + 7);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderPlayfield(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -166,6 +199,7 @@ export function renderPlayfield(
     rampLabel,
     toastText,
     barDrag,
+    trackWidthDrag,
     perfNowMs,
   } = state;
 
@@ -221,16 +255,20 @@ export function renderPlayfield(
   ctx.fillRect(fieldLeft, 0, fieldWidth, height);
 
   // Lane divider lines
+  const isWidthActive = Boolean(trackWidthDrag?.hovered || trackWidthDrag?.dragging);
   for (let i = 0; i <= laneCount; i++) {
     const x = Math.round(fieldLeft + i * laneWidth);
     const isOuter = i === 0 || i === laneCount;
     const isCenterSplit = laneCount === 6 ? i === 3 : i === 2;
-    ctx.strokeStyle = isOuter
-      ? 'rgba(148, 163, 184, 0.45)'
-      : isCenterSplit
-      ? 'rgba(100, 116, 139, 0.35)'
-      : 'rgba(51, 65, 85, 0.38)';
-    ctx.lineWidth = isOuter ? 2 : 1;
+    ctx.strokeStyle =
+      isOuter && isWidthActive
+        ? '#22d3ee'
+        : isOuter
+        ? 'rgba(148, 163, 184, 0.45)'
+        : isCenterSplit
+        ? 'rgba(100, 116, 139, 0.35)'
+        : 'rgba(51, 65, 85, 0.38)';
+    ctx.lineWidth = isOuter ? (isWidthActive ? 2.5 : 2) : 1;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, height);
@@ -771,6 +809,41 @@ export function renderPlayfield(
         layout.topSafeY + 14,
         Math.min(height - 26, preferAbove ? receptorY - Math.max(36, noteHeight + 24) : receptorY + Math.max(36, noteHeight + 24))
       );
+      drawRoundedRect(ctx, centerX - tw / 2, badgeY - 14, tw, 28, 7);
+      ctx.fillStyle = 'rgba(8, 47, 73, 0.94)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillText(label, centerX, badgeY);
+      ctx.restore();
+    }
+
+    // Vertical Track-Width Resize Grips (‖) on left/right outer borders, kept clear of bar handles
+    let gripY = Math.round(height * 0.5);
+    if (Math.abs(gripY - receptorY) < 56) {
+      gripY = isDownscroll
+        ? Math.max(layout.topSafeY + 24, receptorY - 72)
+        : Math.min(height - 32, receptorY + 72);
+    }
+    gripY = Math.max(layout.topSafeY + 24, Math.min(height - 32, gripY));
+    const widthGripActive = Boolean(trackWidthDrag?.hovered || trackWidthDrag?.dragging);
+    const leftGripX = Math.max(8, fieldLeft);
+    const rightGripX = Math.min(width - 8, fieldRight);
+    drawVerticalResizeGrip(ctx, leftGripX, gripY, widthGripActive);
+    drawVerticalResizeGrip(ctx, rightGripX, gripY, widthGripActive);
+
+    if (trackWidthDrag?.dragging) {
+      const label = visual.autoResize
+        ? `Track Width: ${Math.round(visual.playfieldScale * 100)}% (${fieldWidth}px) · Double-click edge to reset`
+        : `Track Width: ${laneWidth}px/lane (${fieldWidth}px) · Double-click edge to reset`;
+      ctx.save();
+      ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const tw = Math.min(width - 20, ctx.measureText(label).width + 24);
+      const badgeY = Math.max(layout.topSafeY + 18, Math.round(height * 0.16));
       drawRoundedRect(ctx, centerX - tw / 2, badgeY - 14, tw, 28, 7);
       ctx.fillStyle = 'rgba(8, 47, 73, 0.94)';
       ctx.fill();
