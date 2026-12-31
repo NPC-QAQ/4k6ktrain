@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeAccuracy,
+  computeChordSyncSpread,
   computeGrade,
+  computeLnHeadTailSplit,
   computeMeanOffset,
   computePerLaneStats,
   computeUnstableRate,
   buildHitErrorHistogram,
 } from '../analytics.ts';
+import { exportHistoryJson, parseAndValidateImportedHistory } from '../history.ts';
 import { evaluateRampBlock } from '../sessionController.ts';
-import { createEmptyJudgementCounts, type HitRecord } from '../../types/index.ts';
+import { createEmptyJudgementCounts, DEFAULT_DRILL_CONFIG, type DrillHistoryEntry, type HitRecord } from '../../types/index.ts';
 
 describe('Phase 4: Analytics & Ramp Controller', () => {
   const syntheticHits: HitRecord[] = [
@@ -103,5 +106,68 @@ describe('Phase 4: Analytics & Ramp Controller', () => {
     });
     expect(max.action).toBe('stop_max_bpm');
     expect(max.nextBpm).toBe(180);
+  });
+
+  it('computes chord-sync spread, LN head/tail split, per-lane UR, and history JSON import/export', () => {
+    const chordAndLnHits: HitRecord[] = [
+      // Chord at 1000ms: lane 0 at 996, lane 1 at 1008 -> spread = 12ms
+      { noteId: 'c1', lane: 0, part: 'tap', targetTimeMs: 1000, actualTimeMs: 996, errorMs: -4, judgement: 'marvelous' },
+      { noteId: 'c2', lane: 1, part: 'tap', targetTimeMs: 1000, actualTimeMs: 1008, errorMs: 8, judgement: 'marvelous' },
+      // Chord at 2000ms: lane 0 at 1990, lane 2 at 2020 -> spread = 30ms
+      { noteId: 'c3', lane: 0, part: 'tap', targetTimeMs: 2000, actualTimeMs: 1990, errorMs: -10, judgement: 'marvelous' },
+      { noteId: 'c4', lane: 2, part: 'tap', targetTimeMs: 2000, actualTimeMs: 2020, errorMs: 20, judgement: 'marvelous' },
+      // LN head & tail
+      { noteId: 'h1', lane: 3, part: 'head', targetTimeMs: 3000, actualTimeMs: 3005, errorMs: 5, judgement: 'marvelous' },
+      { noteId: 'h1', lane: 3, part: 'tail', targetTimeMs: 3500, actualTimeMs: 3480, errorMs: -20, judgement: 'marvelous' },
+      { noteId: 'h2', lane: 3, part: 'head', targetTimeMs: 4000, actualTimeMs: 3995, errorMs: -5, judgement: 'marvelous' },
+      { noteId: 'h2', lane: 3, part: 'tail', targetTimeMs: 4500, actualTimeMs: 4300, errorMs: -200, judgement: 'miss', isLnDrop: true },
+    ];
+
+    const chord = computeChordSyncSpread(chordAndLnHits);
+    expect(chord.chordCount).toBe(2);
+    expect(chord.avgSpreadMs).toBeCloseTo(21, 3);
+    expect(chord.p95SpreadMs).toBeGreaterThanOrEqual(12);
+
+    const ln = computeLnHeadTailSplit(chordAndLnHits);
+    expect(ln.headCount).toBe(2);
+    expect(ln.headMeanMs).toBeCloseTo(0, 3);
+    expect(ln.tailCount).toBe(2);
+    expect(ln.earlyReleases).toBe(2);
+    expect(ln.lnDropRatePct).toBeCloseTo(50, 3);
+
+    const perLane = computePerLaneStats(chordAndLnHits, 4);
+    expect(perLane[0].unstableRate).toBeGreaterThan(0);
+
+    const sampleHistory: DrillHistoryEntry[] = [
+      {
+        id: 'h-1',
+        timestamp: 1700000000000,
+        trainingMode: 'timed',
+        keyMode: '4K',
+        patternType: 'streams',
+        bpm: 140,
+        peakBpmReached: 140,
+        subdivision: 16,
+        holdRatio: 0.1,
+        mirror: false,
+        seed: 'abc',
+        accuracy: 97.5,
+        grade: 'S',
+        unstableRate: 85.2,
+        meanOffsetMs: -2.1,
+        maxCombo: 120,
+        configSnapshot: DEFAULT_DRILL_CONFIG,
+      },
+    ];
+    const json = exportHistoryJson(sampleHistory);
+    const imported = parseAndValidateImportedHistory(json);
+    expect(imported.ok).toBe(true);
+    if (imported.ok) {
+      expect(imported.entries).toHaveLength(1);
+      expect(imported.entries[0].accuracy).toBe(97.5);
+    }
+
+    const bad = parseAndValidateImportedHistory('not json');
+    expect(bad.ok).toBe(false);
   });
 });

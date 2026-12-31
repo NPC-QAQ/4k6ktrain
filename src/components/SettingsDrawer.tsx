@@ -6,12 +6,16 @@ import {
   formatKeyCode,
   type AudioSettings,
   type GameplaySettings,
+  type HitsoundPack,
   type KeyMode,
   type KeybindsConfig,
+  type LaneColorPreset,
   type NoteStyle,
   type VisualSettings,
 } from '../types/index.ts';
 import { remapLaneKey } from '../engine/input.ts';
+import { JUDGEMENT_PRESET_META, getPresetWindows } from '../engine/judgement.ts';
+import { LANE_COLOR_PRESETS, SNAP_LEGEND } from '../engine/snapColor.ts';
 
 interface SettingsDrawerProps {
   isOpen: boolean;
@@ -25,6 +29,8 @@ interface SettingsDrawerProps {
   gameplay: GameplaySettings;
   onChangeGameplay: (updater: (prev: GameplaySettings) => GameplaySettings) => void;
   onOpenCalibration: () => void;
+  onOpenKeyboardTester: () => void;
+  onPreviewHitsound: (pack: HitsoundPack) => void;
 }
 
 type Tab = 'playfield' | 'audio' | 'keybinds' | 'judgement';
@@ -41,6 +47,8 @@ export function SettingsDrawer({
   gameplay,
   onChangeGameplay,
   onOpenCalibration,
+  onOpenKeyboardTester,
+  onPreviewHitsound,
 }: SettingsDrawerProps) {
   const [tab, setTab] = useState<Tab>('playfield');
   const [kbMode, setKbMode] = useState<KeyMode>('4K');
@@ -192,6 +200,117 @@ export function SettingsDrawer({
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Note Color Mode & Lane Skins */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <span className="text-xs text-slate-300 font-medium">Note Color Mode</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {([
+                    ['lane', 'Per-Lane Skin'],
+                    ['snap', 'Snap Quantization'],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onChangeVisual((v) => ({ ...v, noteColorMode: mode }))}
+                      className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        visual.noteColorMode === mode
+                          ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {visual.noteColorMode === 'snap' ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {SNAP_LEGEND.map((s) => (
+                      <span
+                        key={s.label}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-[10px] font-mono text-slate-300"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: s.color }}
+                        />
+                        {s.label}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-5 gap-1">
+                      {(['classic', 'o2jam', 'quaver', 'cyber', 'custom'] as LaneColorPreset[]).map(
+                        (preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              onChangeVisual((v) => ({ ...v, laneColorPreset: preset }))
+                            }
+                            className={`py-1 rounded text-[10px] font-semibold capitalize border ${
+                              visual.laneColorPreset === preset
+                                ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                                : 'bg-slate-800 border-slate-700 text-slate-400'
+                            }`}
+                          >
+                            {preset === 'custom' ? 'Custom' : LANE_COLOR_PRESETS[preset].label}
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    {visual.laneColorPreset === 'custom' && (
+                      <div className="space-y-2 rounded-lg bg-slate-950/70 border border-slate-800 p-2.5">
+                        {(['4K', '6K'] as const).map((m) => (
+                          <div key={m} className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-slate-400 w-6">{m}</span>
+                            <div className="flex gap-1.5 flex-1 justify-end">
+                              {visual.customLaneColors[m].map((hex, idx) => (
+                                <input
+                                  key={idx}
+                                  type="color"
+                                  value={hex}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    onChangeVisual((v) => {
+                                      const nextArr = [...v.customLaneColors[m]];
+                                      nextArr[idx] = val;
+                                      return {
+                                        ...v,
+                                        customLaneColors: {
+                                          ...v.customLaneColors,
+                                          [m]: nextArr,
+                                        } as VisualSettings['customLaneColors'],
+                                      };
+                                    });
+                                  }}
+                                  className="w-7 h-7 rounded cursor-pointer border border-slate-700 bg-transparent p-0"
+                                  title={`${m} Lane ${idx + 1}`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <label className="flex items-center justify-between pt-2 text-xs text-slate-300 cursor-pointer">
+                  <span>Show Live Keypress &amp; KPS Overlay</span>
+                  <input
+                    type="checkbox"
+                    checked={visual.showKpsOverlay}
+                    onChange={(e) =>
+                      onChangeVisual((v) => ({ ...v, showKpsOverlay: e.target.checked }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
               </div>
 
               {/* Responsive Auto-Resize */}
@@ -551,6 +670,71 @@ export function SettingsDrawer({
                   }
                   className="w-full"
                 />
+
+                <div className="space-y-1.5 pt-2">
+                  <span className="text-xs text-slate-300 font-medium">Hitsound Pack</span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      ['soft_click', 'Soft Click'],
+                      ['mechanical', 'Mechanical'],
+                      ['clap', 'Clap'],
+                      ['woodblock', 'Woodblock'],
+                      ['synth_tick', 'Synth Tick'],
+                    ] as Array<[HitsoundPack, string]>).map(([pack, label]) => (
+                      <button
+                        key={pack}
+                        type="button"
+                        onClick={() => {
+                          onChangeAudio((a) => ({ ...a, hitsoundPack: pack }));
+                          onPreviewHitsound(pack);
+                        }}
+                        className={`py-1.5 px-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                          audio.hitsoundPack === pack
+                            ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                            : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-800">
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="flex items-center gap-2 text-slate-200 font-medium cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={audio.lnReleaseTickEnabled}
+                        onChange={(e) =>
+                          onChangeAudio((a) => ({
+                            ...a,
+                            lnReleaseTickEnabled: e.target.checked,
+                          }))
+                        }
+                        className="accent-cyan-400"
+                      />
+                      LN Release Tick
+                    </label>
+                    <span className="font-mono text-slate-400">
+                      {Math.round(audio.lnReleaseTickVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={audio.lnReleaseTickVolume}
+                    onChange={(e) =>
+                      onChangeAudio((a) => ({
+                        ...a,
+                        lnReleaseTickVolume: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full"
+                  />
+                </div>
               </div>
             </>
           )}
@@ -616,58 +800,98 @@ export function SettingsDrawer({
                 </p>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeKeybinds({
-                    '4K': [...DEFAULT_KEYBINDS['4K']] as [string, string, string, string],
-                    '6K': [...DEFAULT_KEYBINDS['6K']] as [string, string, string, string, string, string],
-                  });
-                  setCaptureLane(null);
-                  setCaptureError(null);
-                }}
-                className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset Default Keybinds (DFJK / SDFJKL)
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeKeybinds({
+                      '4K': [...DEFAULT_KEYBINDS['4K']] as [string, string, string, string],
+                      '6K': [...DEFAULT_KEYBINDS['6K']] as [string, string, string, string, string, string],
+                    });
+                    setCaptureLane(null);
+                    setCaptureError(null);
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset Defaults
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenKeyboardTester();
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300"
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  Test Keyboard / NKRO
+                </button>
+              </div>
             </div>
           )}
 
           {tab === 'judgement' && (
             <div className="space-y-5">
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <span className="text-xs font-semibold text-slate-300">Judgement Preset</span>
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => onChangeGameplay((g) => ({ ...g, judgementPreset: 'standard' }))}
-                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                      gameplay.judgementPreset === 'standard'
-                        ? 'bg-cyan-500/15 border-cyan-500/50'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-white">Standard</div>
-                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-                      ±22 / 45 / 90 / 135 / 180 ms
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeGameplay((g) => ({ ...g, judgementPreset: 'strict' }))}
-                    className={`w-full text-left p-3 rounded-xl border transition-colors ${
-                      gameplay.judgementPreset === 'strict'
-                        ? 'bg-cyan-500/15 border-cyan-500/50'
-                        : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="text-xs font-bold text-white">Strict (Etterna J4-like)</div>
-                    <div className="text-[11px] font-mono text-slate-400 mt-0.5">
-                      ±16 / 40 / 73 / 103 / 127 ms
-                    </div>
-                  </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {JUDGEMENT_PRESET_META.map((meta) => {
+                    const active = gameplay.judgementPreset === meta.id;
+                    const w = getPresetWindows(meta.id, gameplay.customWindows);
+                    return (
+                      <button
+                        key={meta.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeGameplay((g) => ({ ...g, judgementPreset: meta.id }))
+                        }
+                        className={`text-left px-2.5 py-2 rounded-lg border transition-colors ${
+                          active
+                            ? 'bg-cyan-500/15 border-cyan-500/50'
+                            : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="text-xs font-bold text-white">{meta.label}</div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          ±{w.marvelous}/{w.perfect}/{w.great}/{w.good}/{w.bad}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
+
+                {gameplay.judgementPreset === 'custom' && (
+                  <div className="rounded-xl bg-slate-950/70 border border-cyan-500/40 p-3 space-y-2 text-xs">
+                    <div className="text-[10px] uppercase tracking-wider text-cyan-300 font-semibold">
+                      Custom Windows (± ms)
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {(['marvelous', 'perfect', 'great', 'good', 'bad'] as const).map((k) => (
+                        <label key={k} className="space-y-0.5 text-center">
+                          <span className="text-[9px] uppercase text-slate-500 block">
+                            {k.slice(0, 4)}
+                          </span>
+                          <input
+                            type="number"
+                            min={5}
+                            max={300}
+                            step={0.5}
+                            value={gameplay.customWindows[k]}
+                            onChange={(e) => {
+                              const v = Math.max(5, Math.min(300, Number(e.target.value) || 10));
+                              onChangeGameplay((g) => ({
+                                ...g,
+                                customWindows: { ...g.customWindows, [k]: v },
+                              }));
+                            }}
+                            className="w-full rounded bg-slate-900 border border-slate-700 px-1 py-1 text-center font-mono text-slate-100"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-3 border-t border-slate-800">

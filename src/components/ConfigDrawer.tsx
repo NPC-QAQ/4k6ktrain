@@ -4,6 +4,7 @@ import {
   getPatternLabel,
   type BasePatternType,
   type DrillConfig,
+  type FailCondition,
   type NoteStyle,
   type PatternType,
   type Subdivision,
@@ -52,11 +53,16 @@ function NoteDesignIcon({ style }: { style: NoteStyle }) {
 
 const PATTERN_OPTIONS: PatternType[] = [
   'streams',
+  'jumpstreams',
+  'handstreams',
   'stairs',
   'chords',
+  'chordjacks',
   'trills',
   'jacks',
+  'minijacks',
   'ln_hybrids',
+  'inverse_ln',
   'weighted_mix',
 ];
 
@@ -66,7 +72,12 @@ const BASE_PATTERN_KEYS: BasePatternType[] = [
   'trills',
   'jacks',
   'streams',
+  'jumpstreams',
+  'handstreams',
+  'chordjacks',
+  'minijacks',
   'ln_hybrids',
+  'inverse_ln',
 ];
 
 export function ConfigDrawer({
@@ -450,8 +461,8 @@ export function ConfigDrawer({
           )}
         </div>
 
-        {/* Chord Density (Streams) */}
-        {config.patternType === 'streams' && (
+        {/* Chord Density (Streams / Chordjacks) */}
+        {(config.patternType === 'streams' || config.patternType === 'chordjacks') && (
           <div className="space-y-1">
             <div className="flex justify-between text-[11px]">
               <span className="font-semibold uppercase tracking-wider text-slate-400">
@@ -472,6 +483,81 @@ export function ConfigDrawer({
             />
           </div>
         )}
+
+        {/* Hand Bias (-100% Left .. +100% Right) */}
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px]">
+            <span className="font-semibold uppercase tracking-wider text-slate-400">
+              Hand Bias
+            </span>
+            <span className="font-mono text-slate-300 tabular-nums">
+              {config.handBias === 0
+                ? 'Balanced'
+                : config.handBias < 0
+                ? `${Math.abs(config.handBias)}% L`
+                : `${config.handBias}% R`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={-100}
+            max={100}
+            step={10}
+            value={config.handBias}
+            onChange={(e) => onChange((c) => ({ ...c, handBias: Number(e.target.value) }))}
+            className="w-full"
+          />
+        </div>
+
+        {/* Survival / Fail Condition */}
+        <div className="space-y-2 pt-2 border-t border-slate-800">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Fail Condition
+          </label>
+          <select
+            value={config.failCondition}
+            onChange={(e) =>
+              onChange((c) => ({ ...c, failCondition: e.target.value as FailCondition }))
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+          >
+            <option value="none">None (Practice)</option>
+            <option value="hp_bar">HP Bar</option>
+            <option value="accuracy_floor">Accuracy Floor</option>
+            <option value="sudden_death">Sudden Death (1st Miss)</option>
+          </select>
+          {config.failCondition === 'accuracy_floor' && (
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-400">Min Accuracy Gate</span>
+              <input
+                type="number"
+                min={85}
+                max={99}
+                value={config.accuracyFloorPct}
+                onChange={(e) =>
+                  onChange((c) => ({
+                    ...c,
+                    accuracyFloorPct: Math.max(85, Math.min(99, Number(e.target.value) || 95)),
+                  }))
+                }
+                className="w-16 rounded bg-slate-950 border border-slate-700 px-2 py-0.5 font-mono text-slate-100"
+              />
+            </div>
+          )}
+          {config.failCondition !== 'none' && (
+            <label className="flex items-center justify-between text-[11px] text-slate-300 cursor-pointer">
+              <span>Auto-Restart on Fail</span>
+              <input
+                type="checkbox"
+                checked={config.autoRestartOnFail}
+                onChange={(e) =>
+                  onChange((c) => ({ ...c, autoRestartOnFail: e.target.checked }))
+                }
+                className="accent-cyan-400"
+              />
+            </label>
+          )}
+        </div>
 
         {/* Track & Notes */}
         <div className="space-y-3 pt-2 border-t border-slate-800">

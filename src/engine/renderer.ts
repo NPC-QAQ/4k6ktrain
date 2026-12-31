@@ -10,6 +10,7 @@ import {
   type JudgementEngine,
 } from './judgement.ts';
 import { computePlayfieldLayout } from './layout.ts';
+import { getSnapColor, resolveLaneColors } from './snapColor.ts';
 
 export interface PlayfieldBarDragState {
   showHandles: boolean;
@@ -38,21 +39,13 @@ export interface PlayfieldRenderState {
   toastText?: string | null;
   barDrag?: PlayfieldBarDragState;
   trackWidthDrag?: PlayfieldTrackWidthDragState;
+  kpsSnapshot?: {
+    perLane: number[];
+    totalKps: number;
+    peakKps: number;
+    totalPresses: number;
+  };
   perfNowMs: number;
-}
-
-const LANE_COLORS_4K = ['#e2e8f0', '#38bdf8', '#38bdf8', '#e2e8f0'] as const;
-const LANE_COLORS_6K = [
-  '#e2e8f0',
-  '#38bdf8',
-  '#fbbf24',
-  '#fbbf24',
-  '#38bdf8',
-  '#e2e8f0',
-] as const;
-
-function getLaneColors(keyMode: KeyMode): readonly string[] {
-  return keyMode === '4K' ? LANE_COLORS_4K : LANE_COLORS_6K;
 }
 
 function drawRoundedRect(
@@ -200,11 +193,12 @@ export function renderPlayfield(
     toastText,
     barDrag,
     trackWidthDrag,
+    kpsSnapshot,
     perfNowMs,
   } = state;
 
   const laneCount: 4 | 6 = keyMode === '4K' ? 4 : 6;
-  const laneColors = getLaneColors(keyMode);
+  const laneColors = resolveLaneColors(visual, keyMode);
   const bindings = keybinds[keyMode];
   const layout = computePlayfieldLayout({ width, height, laneCount, visual });
   const {
@@ -406,7 +400,8 @@ export function renderPlayfield(
     const lane = n.lane;
     const x = fieldLeft + lane * laneWidth;
     const cx = x + laneWidth / 2;
-    const color = laneColors[lane];
+    const color =
+      visual.noteColorMode === 'snap' ? getSnapColor(n.beatIndex) : laneColors[lane];
     const isDroppedOrMissed = rn.state === 'dropped' || rn.state === 'missed';
     const isHolding = rn.state === 'holding';
 
@@ -545,6 +540,83 @@ export function renderPlayfield(
     ctx.fillRect(fieldLeft, 0, fieldWidth, 4);
     ctx.fillStyle = '#22d3ee';
     ctx.fillRect(fieldLeft, 0, Math.round(fieldWidth * clamped), 4);
+  }
+
+  // --- Fail Condition Indicator (HP Bar / Acc Floor / Sudden Death) ---
+  const failCond = judgement.getFailCondition();
+  if (failCond !== 'none' && hudLayout === 'flanked') {
+    const indX = layout.accX;
+    const indY = layout.accY + Math.round(28 * Math.min(1.8, Math.max(0.85, hudScale))) + 34;
+    ctx.save();
+    if (failCond === 'hp_bar') {
+      const hp = judgement.getHp();
+      const barW = Math.min(120, Math.max(72, fieldLeft - 36));
+      const bx = layout.accAlign === 'right' ? indX - barW : indX;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      drawRoundedRect(ctx, bx, indY, barW, 10, 4);
+      ctx.fill();
+      ctx.fillStyle = hp > 50 ? '#34d399' : hp > 25 ? '#fbbf24' : '#f43f5e';
+      if (hp > 0) {
+        drawRoundedRect(ctx, bx, indY, (barW * hp) / 100, 10, 4);
+        ctx.fill();
+      }
+      ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = layout.accAlign;
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`HP ${Math.round(hp)}%`, indX, indY + 14);
+    } else if (failCond === 'accuracy_floor') {
+      const floor = judgement.getAccuracyFloorPct();
+      const acc = judgement.getAccuracy();
+      const below = judgement.getTotalJudgements() >= 20 && acc < floor;
+      ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = layout.accAlign;
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = below ? '#f43f5e' : '#34d399';
+      ctx.fillText(`GATE ≥ ${floor}%`, indX, indY);
+    } else if (failCond === 'sudden_death') {
+      ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = layout.accAlign;
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = '#f43f5e';
+      ctx.fillText('SUDDEN DEATH', indX, indY);
+    }
+    ctx.restore();
+  }
+
+  // --- Live Keypress & KPS Overlay (flanked right lower area when enabled) ---
+  if (visual.showKpsOverlay && kpsSnapshot && hudLayout === 'flanked' && width - fieldRight >= 120) {
+    const ox = fieldRight + 20;
+    const oy = Math.min(height - 96, layout.npsY + Math.round(56 * Math.min(1.6, Math.max(0.85, hudScale))));
+    ctx.save();
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#64748b';
+    ctx.fillText(`KPS ${kpsSnapshot.totalKps} · PK ${kpsSnapshot.peakKps}`, ox, oy);
+    ctx.fillStyle = '#475569';
+    ctx.fillText(`TOTAL ${kpsSnapshot.totalPresses}`, ox, oy + 14);
+
+    // Mini per-lane keyboxes
+    const boxSize = Math.min(20, Math.max(14, Math.floor((width - fieldRight - 36) / laneCount) - 3));
+    const by = oy + 32;
+    for (let l = 0; l < laneCount; l++) {
+      const bx = ox + l * (boxSize + 3);
+      const isHeld = heldLanes.has(l);
+      ctx.fillStyle = isHeld ? laneColors[l] : 'rgba(15, 23, 42, 0.85)';
+      ctx.strokeStyle = isHeld ? '#ffffff' : 'rgba(71, 85, 105, 0.7)';
+      ctx.lineWidth = 1;
+      drawRoundedRect(ctx, bx, by, boxSize, boxSize, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.font = '700 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isHeld ? '#020617' : '#cbd5e1';
+      ctx.fillText(String(kpsSnapshot.perLane[l] ?? 0), bx + boxSize / 2, by + boxSize / 2);
+    }
+    ctx.restore();
   }
 
   // --- On-Canvas HUD ---

@@ -81,6 +81,53 @@ export class InputManager {
   private codeToLane = new Map<string, number>();
   private attached = false;
 
+  // Rolling 1-second KPS telemetry
+  private pressTimestampsByLane: number[][] = Array.from({ length: 6 }, () => []);
+  private totalPressCount = 0;
+  private peakKps = 0;
+
+  private recordKpsPress(lane: number): void {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!this.pressTimestampsByLane[lane]) this.pressTimestampsByLane[lane] = [];
+    this.pressTimestampsByLane[lane].push(now);
+    this.totalPressCount += 1;
+    const snap = this.getKpsSnapshot(now);
+    if (snap.totalKps > this.peakKps) this.peakKps = snap.totalKps;
+  }
+
+  public resetKpsStats(): void {
+    this.pressTimestampsByLane = Array.from({ length: 6 }, () => []);
+    this.totalPressCount = 0;
+    this.peakKps = 0;
+  }
+
+  public getKpsSnapshot(nowMs?: number): {
+    perLane: number[];
+    totalKps: number;
+    peakKps: number;
+    totalPresses: number;
+  } {
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const cutoff = now - 1000;
+    const laneCount = this.keybinds[this.keyMode].length;
+    const perLane: number[] = [];
+    let totalKps = 0;
+    for (let l = 0; l < laneCount; l++) {
+      const arr = this.pressTimestampsByLane[l] ?? [];
+      while (arr.length > 0 && arr[0] < cutoff) {
+        arr.shift();
+      }
+      perLane.push(arr.length);
+      totalKps += arr.length;
+    }
+    return {
+      perLane,
+      totalKps,
+      peakKps: this.peakKps,
+      totalPresses: this.totalPressCount,
+    };
+  }
+
   private readonly handleKeyDown = (rawEvent: Event): void => {
     const e = rawEvent as KeyboardEvent;
     // Strictly ignore auto-repeat keydown events
@@ -97,6 +144,7 @@ export class InputManager {
     const audioTimeSec = this.audioClock.getRawAudioTimeSec();
     const songTimeMs = this.audioClock.audioTimeToSongTimeMs(audioTimeSec);
     this.heldLanes.add(lane);
+    this.recordKpsPress(lane);
 
     this.onLanePress?.({
       lane,
@@ -193,6 +241,7 @@ export class InputManager {
     const audioTimeSec = this.audioClock.getRawAudioTimeSec();
     const songTimeMs = this.audioClock.audioTimeToSongTimeMs(audioTimeSec);
     this.heldLanes.add(lane);
+    this.recordKpsPress(lane);
 
     this.onLanePress?.({
       lane,

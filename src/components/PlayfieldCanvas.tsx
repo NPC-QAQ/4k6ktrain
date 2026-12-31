@@ -160,6 +160,7 @@ export function PlayfieldCanvas({
         canvas.style.cursor = 'default';
       }
 
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       renderPlayfield(ctx, cssSizeRef.current.width, cssSizeRef.current.height, {
         songTimeMs,
         bpm: audioClock ? audioClock.getBpm() : 120,
@@ -183,7 +184,8 @@ export function PlayfieldCanvas({
           hovered: widthDragRef.current.hovered,
           dragging: widthDragRef.current.dragging,
         },
-        perfNowMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+        kpsSnapshot: inputManager ? inputManager.getKpsSnapshot(nowMs) : undefined,
+        perfNowMs: nowMs,
       });
 
       rafId = requestAnimationFrame(frame);

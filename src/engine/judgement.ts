@@ -1,37 +1,60 @@
 import {
+  DEFAULT_CUSTOM_WINDOWS,
   createEmptyJudgementCounts,
   type ChartNote,
+  type FailCondition,
   type HitRecord,
   type JudgementCounts,
   type JudgementPreset,
   type JudgementType,
   type TailReleaseMode,
+  type TimingWindows,
 } from '../types/index.ts';
 
-export interface TimingWindows {
-  marvelous: number;
-  perfect: number;
-  great: number;
-  good: number;
-  bad: number;
-}
+export type { TimingWindows };
 
-export const TIMING_WINDOWS: Record<JudgementPreset, TimingWindows> = {
-  standard: {
-    marvelous: 22,
-    perfect: 45,
-    great: 90,
-    good: 135,
-    bad: 180,
-  },
-  strict: {
-    marvelous: 16,
-    perfect: 40,
-    great: 73,
-    good: 103,
-    bad: 127,
-  },
+export const TIMING_WINDOWS: Record<Exclude<JudgementPreset, 'custom'>, TimingWindows> = {
+  standard: { marvelous: 22, perfect: 45, great: 90, good: 135, bad: 180 },
+  strict: { marvelous: 16, perfect: 40, great: 73, good: 103, bad: 127 },
+  osu_od7: { marvelous: 16, perfect: 43, great: 76, good: 106, bad: 130 },
+  osu_od8: { marvelous: 16, perfect: 40, great: 73, good: 103, bad: 127 },
+  osu_od9: { marvelous: 16, perfect: 37, great: 70, good: 100, bad: 124 },
+  osu_od10: { marvelous: 16, perfect: 34, great: 67, good: 97, bad: 121 },
+  etterna_j4: { marvelous: 22.5, perfect: 45, great: 90, good: 135, bad: 180 },
+  etterna_j5: { marvelous: 18.9, perfect: 37.8, great: 75.6, good: 113.4, bad: 151.2 },
+  etterna_j6: { marvelous: 14.8, perfect: 29.7, great: 59.4, good: 89.1, bad: 118.8 },
+  etterna_j7: { marvelous: 11.2, perfect: 22.5, great: 45, good: 67.5, bad: 90 },
+  relaxed: { marvelous: 32, perfect: 65, great: 115, good: 165, bad: 210 },
 };
+
+export const JUDGEMENT_PRESET_META: Array<{
+  id: JudgementPreset;
+  label: string;
+  group: 'core' | 'osu' | 'etterna';
+}> = [
+  { id: 'standard', label: 'Standard', group: 'core' },
+  { id: 'strict', label: 'Strict', group: 'core' },
+  { id: 'relaxed', label: 'Relaxed', group: 'core' },
+  { id: 'custom', label: 'Custom', group: 'core' },
+  { id: 'osu_od7', label: 'osu! OD7', group: 'osu' },
+  { id: 'osu_od8', label: 'osu! OD8', group: 'osu' },
+  { id: 'osu_od9', label: 'osu! OD9', group: 'osu' },
+  { id: 'osu_od10', label: 'osu! OD10', group: 'osu' },
+  { id: 'etterna_j4', label: 'Etterna J4', group: 'etterna' },
+  { id: 'etterna_j5', label: 'Etterna J5', group: 'etterna' },
+  { id: 'etterna_j6', label: 'Etterna J6', group: 'etterna' },
+  { id: 'etterna_j7', label: 'Etterna J7', group: 'etterna' },
+];
+
+export function getPresetWindows(
+  preset: JudgementPreset,
+  customWindows?: TimingWindows
+): TimingWindows {
+  if (preset === 'custom') {
+    return customWindows ?? DEFAULT_CUSTOM_WINDOWS;
+  }
+  return TIMING_WINDOWS[preset] ?? TIMING_WINDOWS.standard;
+}
 
 export const JUDGEMENT_WEIGHTS: Record<JudgementType, number> = {
   marvelous: 1.0,
@@ -112,9 +135,16 @@ export function scaleWindows(windows: TimingWindows, factor: number): TimingWind
 
 export class JudgementEngine {
   private preset: JudgementPreset;
+  private customWindows: TimingWindows = { ...DEFAULT_CUSTOM_WINDOWS };
   private tailMode: TailReleaseMode;
   private laneCount: 4 | 6;
   private notes: RuntimeNote[] = [];
+
+  private failCondition: FailCondition = 'none';
+  private accuracyFloorPct = 95;
+  private hp = 100;
+  private failed = false;
+  private failReason: string | undefined;
 
   private counts: JudgementCounts = createEmptyJudgementCounts();
   private hitLog: HitRecord[] = [];
@@ -131,11 +161,13 @@ export class JudgementEngine {
   constructor(options: {
     laneCount: 4 | 6;
     preset?: JudgementPreset;
+    customWindows?: TimingWindows;
     tailMode?: TailReleaseMode;
     nowPerfMs?: () => number;
   }) {
     this.laneCount = options.laneCount;
     this.preset = options.preset ?? 'standard';
+    if (options.customWindows) this.customWindows = { ...options.customWindows };
     this.tailMode = options.tailMode ?? 'lenient';
     this.nowPerfMs =
       options.nowPerfMs ??
@@ -148,6 +180,37 @@ export class JudgementEngine {
 
   public setPreset(preset: JudgementPreset): void {
     this.preset = preset;
+  }
+
+  public setCustomWindows(windows: TimingWindows): void {
+    this.customWindows = { ...windows };
+  }
+
+  public setFailConfig(config: { condition: FailCondition; accuracyFloorPct?: number }): void {
+    this.failCondition = config.condition;
+    if (typeof config.accuracyFloorPct === 'number') {
+      this.accuracyFloorPct = Math.max(85, Math.min(99, config.accuracyFloorPct));
+    }
+  }
+
+  public getFailCondition(): FailCondition {
+    return this.failCondition;
+  }
+
+  public getAccuracyFloorPct(): number {
+    return this.accuracyFloorPct;
+  }
+
+  public getHp(): number {
+    return this.hp;
+  }
+
+  public isFailed(): boolean {
+    return this.failed;
+  }
+
+  public getFailReason(): string | undefined {
+    return this.failReason;
   }
 
   public getTailMode(): TailReleaseMode {
@@ -170,7 +233,7 @@ export class JudgementEngine {
   }
 
   public getWindows(): TimingWindows {
-    return TIMING_WINDOWS[this.preset];
+    return getPresetWindows(this.preset, this.customWindows);
   }
 
   public reset(): void {
@@ -181,6 +244,9 @@ export class JudgementEngine {
     this.recentHitTimes = [];
     this.combo = 0;
     this.maxCombo = 0;
+    this.hp = 100;
+    this.failed = false;
+    this.failReason = undefined;
     this.lastPopup = null;
     this.lastComboChangePerfMs = 0;
   }
@@ -248,6 +314,40 @@ export class JudgementEngine {
       perfTimeMs: perfNow,
       isLnDrop: record.isLnDrop,
     };
+
+    // Update fail condition state (HP Bar / Accuracy Floor / Sudden Death)
+    if (!this.failed && this.failCondition !== 'none') {
+      if (this.failCondition === 'sudden_death') {
+        if (record.judgement === 'miss') {
+          this.failed = true;
+          this.failReason = record.isLnDrop ? 'Sudden Death (LN Drop)' : 'Sudden Death (Miss)';
+          this.hp = 0;
+        }
+      } else if (this.failCondition === 'hp_bar') {
+        const deltas: Record<JudgementType, number> = {
+          marvelous: 2.5,
+          perfect: 1.5,
+          great: 0.4,
+          good: -2.0,
+          bad: -6.0,
+          miss: -12.0,
+        };
+        this.hp = Math.max(0, Math.min(100, this.hp + deltas[record.judgement]));
+        if (this.hp <= 0) {
+          this.failed = true;
+          this.failReason = 'HP Depleted';
+        }
+      } else if (this.failCondition === 'accuracy_floor') {
+        const total = this.getTotalJudgements();
+        if (total >= 20) {
+          const acc = this.getAccuracy();
+          if (acc < this.accuracyFloorPct) {
+            this.failed = true;
+            this.failReason = `Accuracy below ${this.accuracyFloorPct}% (${acc.toFixed(2)}%)`;
+          }
+        }
+      }
+    }
   }
 
   /**

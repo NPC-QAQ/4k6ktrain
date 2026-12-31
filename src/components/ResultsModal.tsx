@@ -60,6 +60,17 @@ export function ResultsModal({
 
   const bindings = keybinds[result.keyMode];
 
+  // Earliest & Latest finger highlights (only when multiple lanes have hits)
+  const lanesWithHits = result.laneStats.filter((l) => l.total > 0);
+  const earliestLane =
+    lanesWithHits.length >= 2
+      ? lanesWithHits.reduce((a, b) => (b.meanOffsetMs < a.meanOffsetMs ? b : a))
+      : null;
+  const latestLane =
+    lanesWithHits.length >= 2
+      ? lanesWithHits.reduce((a, b) => (b.meanOffsetMs > a.meanOffsetMs ? b : a))
+      : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4 overflow-y-auto"
@@ -109,6 +120,14 @@ export function ResultsModal({
 
         {/* Body */}
         <div className="flex-1 min-h-0 p-4 sm:p-6 space-y-5 overflow-y-auto">
+          {/* Failed Banner (if HP / Acc Floor / Sudden Death triggered) */}
+          {result.failed && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/50 px-4 py-2.5 flex items-center gap-2 text-rose-300 text-xs font-semibold">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>FAILED — {result.failReason ?? 'Fail condition triggered'}</span>
+            </div>
+          )}
+
           {/* Top Metrics Row */}
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
             <div
@@ -177,6 +196,76 @@ export function ResultsModal({
               </div>
             ))}
           </div>
+
+          {/* Chord-Sync Spread & LN Head vs Tail Split */}
+          {(result.chordSync.chordCount > 0 || result.lnSplit.headCount > 0) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 text-xs">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Chord-Sync Spread ({result.chordSync.chordCount} chords)
+                </div>
+                {result.chordSync.chordCount > 0 ? (
+                  <div className="flex items-center gap-6 font-mono">
+                    <div>
+                      <div className="text-[10px] text-slate-500">Avg Spread</div>
+                      <div className="text-lg font-bold text-cyan-300">
+                        {result.chordSync.avgSpreadMs.toFixed(1)} ms
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">P95 Spread</div>
+                      <div className="text-lg font-bold text-amber-300">
+                        {result.chordSync.p95SpreadMs.toFixed(1)} ms
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-slate-500">No multi-note chords hit in this run.</div>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5 text-xs">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  LN Head vs. Tail Split ({result.lnSplit.headCount} LNs)
+                </div>
+                {result.lnSplit.headCount > 0 ? (
+                  <div className="grid grid-cols-3 gap-2 font-mono">
+                    <div>
+                      <div className="text-[10px] text-slate-500">Head</div>
+                      <div className="font-bold text-slate-100">
+                        {result.lnSplit.headMeanMs > 0 ? '+' : ''}
+                        {result.lnSplit.headMeanMs.toFixed(1)}ms
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        UR {result.lnSplit.headUr.toFixed(0)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">Tail Release</div>
+                      <div className="font-bold text-slate-100">
+                        {result.lnSplit.tailMeanMs > 0 ? '+' : ''}
+                        {result.lnSplit.tailMeanMs.toFixed(1)}ms
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        UR {result.lnSplit.tailUr.toFixed(0)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500">Drops / E:L</div>
+                      <div className="font-bold text-amber-300">
+                        {result.lnSplit.lnDropRatePct.toFixed(1)}%
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {result.lnSplit.earlyReleases}E / {result.lnSplit.lateReleases}L
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-slate-500">No hold notes in this run.</div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Charts: Scatter & Histogram */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -317,11 +406,26 @@ export function ResultsModal({
                         : 'bg-slate-900/60 border-slate-800/80'
                     }`}
                   >
-                    <div className="col-span-2 flex items-center gap-2">
-                      <span className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700 font-mono font-bold text-slate-100 flex items-center justify-center">
+                    <div className="col-span-2 flex items-center gap-1.5 min-w-0">
+                      <span className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700 font-mono font-bold text-slate-100 flex items-center justify-center shrink-0">
                         {formatKeyCode(bindings[ls.lane])}
                       </span>
-                      <span className="text-slate-400">L{ls.lane + 1}</span>
+                      <div className="flex flex-col leading-tight min-w-0">
+                        <span className="text-slate-400">L{ls.lane + 1}</span>
+                        <span className="text-[9px] font-mono text-amber-300/90">
+                          {ls.total >= 2 ? `UR ${ls.unstableRate.toFixed(0)}` : ''}
+                        </span>
+                      </div>
+                      {earliestLane && ls.lane === earliestLane.lane && ls.meanOffsetMs < -2 && (
+                        <span className="hidden sm:inline px-1 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[9px] font-bold">
+                          E
+                        </span>
+                      )}
+                      {latestLane && ls.lane === latestLane.lane && ls.meanOffsetMs > 2 && (
+                        <span className="hidden sm:inline px-1 py-0.5 rounded bg-orange-500/20 text-orange-300 text-[9px] font-bold">
+                          L
+                        </span>
+                      )}
                     </div>
                     <div className="col-span-4">
                       <div className="flex justify-between mb-1 font-mono tabular-nums">

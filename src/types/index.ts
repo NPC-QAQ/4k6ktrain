@@ -6,7 +6,12 @@ export type PatternType =
   | 'trills'
   | 'jacks'
   | 'streams'
+  | 'jumpstreams'
+  | 'handstreams'
+  | 'chordjacks'
+  | 'minijacks'
   | 'ln_hybrids'
+  | 'inverse_ln'
   | 'weighted_mix';
 
 export type BasePatternType = Exclude<PatternType, 'weighted_mix'>;
@@ -15,7 +20,34 @@ export type Subdivision = 4 | 8 | 12 | 16;
 
 export type BackingSoundStyle = 'drums' | 'woodblock';
 
-export type JudgementPreset = 'standard' | 'strict';
+export type HitsoundPack =
+  | 'soft_click'
+  | 'mechanical'
+  | 'clap'
+  | 'woodblock'
+  | 'synth_tick';
+
+export type JudgementPreset =
+  | 'standard'
+  | 'strict'
+  | 'osu_od7'
+  | 'osu_od8'
+  | 'osu_od9'
+  | 'osu_od10'
+  | 'etterna_j4'
+  | 'etterna_j5'
+  | 'etterna_j6'
+  | 'etterna_j7'
+  | 'relaxed'
+  | 'custom';
+
+export interface TimingWindows {
+  marvelous: number;
+  perfect: number;
+  great: number;
+  good: number;
+  bad: number;
+}
 
 export type TailReleaseMode = 'strict' | 'lenient';
 
@@ -29,6 +61,10 @@ export type JudgementType =
 
 export type NoteStyle = 'bars' | 'circles' | 'arrows';
 
+export type NoteColorMode = 'lane' | 'snap';
+
+export type LaneColorPreset = 'classic' | 'o2jam' | 'quaver' | 'cyber' | 'custom';
+
 export type ScrollDirection = 'downscroll' | 'upscroll';
 
 export type LaneCoverMode = 'hidden' | 'sudden';
@@ -36,6 +72,8 @@ export type LaneCoverMode = 'hidden' | 'sudden';
 export type TrainingMode = 'timed' | 'ramp' | 'endless';
 
 export type DrillLengthUnit = 'seconds' | 'measures';
+
+export type FailCondition = 'none' | 'hp_bar' | 'accuracy_floor' | 'sudden_death';
 
 export interface TapNote {
   id: string;
@@ -76,6 +114,11 @@ export interface KeybindsConfig {
   '6K': [string, string, string, string, string, string];
 }
 
+export interface CustomLaneColorsConfig {
+  '4K': [string, string, string, string];
+  '6K': [string, string, string, string, string, string];
+}
+
 export interface AudioSettings {
   audioOffsetMs: number; // -200 to +200
   backingEnabled: boolean;
@@ -83,6 +126,9 @@ export interface AudioSettings {
   backingStyle: BackingSoundStyle;
   hitsoundEnabled: boolean;
   hitsoundVolume: number; // 0 to 1
+  hitsoundPack: HitsoundPack;
+  lnReleaseTickEnabled: boolean;
+  lnReleaseTickVolume: number; // 0 to 1
 }
 
 export interface VisualSettings {
@@ -92,6 +138,10 @@ export interface VisualSettings {
   playfieldScale: number; // 0.5 to 1.6 multiplier when autoResize is enabled
   laneWidthPx: number; // 36 to 180 manual lane width when autoResize is disabled
   noteStyle: NoteStyle;
+  noteColorMode: NoteColorMode;
+  laneColorPreset: LaneColorPreset;
+  customLaneColors: CustomLaneColorsConfig;
+  showKpsOverlay: boolean;
   receptorPositionPct: number; // 55 to 95 (% from top for downscroll, mirrored for upscroll)
   playingBarHeightPx: number; // 8 to 36 thickness of receptor/playing bar & bar-style notes
   playingBarLineThicknessPx: number; // 1 to 8 thickness of horizontal judgement hit-line
@@ -103,6 +153,7 @@ export interface VisualSettings {
 
 export interface GameplaySettings {
   judgementPreset: JudgementPreset;
+  customWindows: TimingWindows;
   tailReleaseMode: TailReleaseMode;
 }
 
@@ -121,7 +172,11 @@ export interface DrillConfig {
   holdRatio: number; // 0 to 0.8
   minHoldBeats: number; // 0.25 to 4
   maxHoldBeats: number; // 0.25 to 4
-  chordDensity: number; // 0 to 0.8 (used in streams/jumpstreams)
+  chordDensity: number; // 0 to 0.8 (used in streams/jumpstreams/chordjacks)
+  handBias: number; // -100 (left heavy) to +100 (right heavy)
+  failCondition: FailCondition;
+  accuracyFloorPct: number; // 85 to 99
+  autoRestartOnFail: boolean;
   mirror: boolean;
   seed: string;
   minReleaseGapMs: number; // default 80
@@ -131,6 +186,23 @@ export interface DrillConfig {
   rampStepBpm: number;
   rampMeasuresPerStep: number;
   rampMinAccuracy: number; // percentage e.g. 95
+}
+
+export interface PlaylistStage {
+  id: string;
+  patternType: PatternType;
+  bpm: number;
+  durationSeconds: number;
+  subdivision: Subdivision;
+  holdRatio: number;
+}
+
+export interface WarmupPlaylist {
+  id: string;
+  name: string;
+  keyMode: KeyMode;
+  builtIn?: boolean;
+  stages: PlaylistStage[];
 }
 
 export interface HitRecord {
@@ -153,7 +225,26 @@ export interface LaneStats {
   misses: number;
   lnDrops: number;
   meanOffsetMs: number;
+  unstableRate: number;
   judgements: JudgementCounts;
+}
+
+export interface ChordSyncStats {
+  chordCount: number;
+  avgSpreadMs: number;
+  p95SpreadMs: number;
+}
+
+export interface LnSplitStats {
+  headCount: number;
+  headMeanMs: number;
+  headUr: number;
+  tailCount: number;
+  tailMeanMs: number;
+  tailUr: number;
+  earlyReleases: number;
+  lateReleases: number;
+  lnDropRatePct: number;
 }
 
 export type Grade = 'SS' | 'S' | 'A' | 'B' | 'C' | 'D';
@@ -164,9 +255,13 @@ export interface DrillResult {
   trainingMode: TrainingMode;
   keyMode: KeyMode;
   patternType: PatternType;
+  chartTitle?: string;
+  rate?: number;
   bpm: number;
   peakBpmReached: number;
   rampStoppedReason?: 'accuracy_dip' | 'max_bpm_reached' | 'manual_stop';
+  failed?: boolean;
+  failReason?: string;
   subdivision: Subdivision;
   holdRatio: number;
   mirror: boolean;
@@ -181,6 +276,8 @@ export interface DrillResult {
   judgements: JudgementCounts;
   meanOffsetMs: number;
   unstableRate: number;
+  chordSync: ChordSyncStats;
+  lnSplit: LnSplitStats;
   laneStats: LaneStats[];
   hitLog: HitRecord[];
   configSnapshot: DrillConfig;
@@ -192,6 +289,8 @@ export interface DrillHistoryEntry {
   trainingMode: TrainingMode;
   keyMode: KeyMode;
   patternType: PatternType;
+  chartTitle?: string;
+  rate?: number;
   bpm: number;
   peakBpmReached: number;
   subdivision: Subdivision;
@@ -203,6 +302,10 @@ export interface DrillHistoryEntry {
   unstableRate: number;
   meanOffsetMs: number;
   maxCombo: number;
+  peakNps?: number;
+  chordAvgSpreadMs?: number;
+  lnDropRatePct?: number;
+  failed?: boolean;
   configSnapshot: DrillConfig;
 }
 
@@ -220,6 +323,11 @@ export const DEFAULT_KEYBINDS: KeybindsConfig = {
   '6K': ['KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK', 'KeyL'],
 };
 
+export const DEFAULT_CUSTOM_LANE_COLORS: CustomLaneColorsConfig = {
+  '4K': ['#e2e8f0', '#38bdf8', '#38bdf8', '#e2e8f0'],
+  '6K': ['#e2e8f0', '#38bdf8', '#fbbf24', '#fbbf24', '#38bdf8', '#e2e8f0'],
+};
+
 export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   audioOffsetMs: 0,
   backingEnabled: true,
@@ -227,6 +335,9 @@ export const DEFAULT_AUDIO_SETTINGS: AudioSettings = {
   backingStyle: 'drums',
   hitsoundEnabled: true,
   hitsoundVolume: 0.55,
+  hitsoundPack: 'soft_click',
+  lnReleaseTickEnabled: false,
+  lnReleaseTickVolume: 0.45,
 };
 
 export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
@@ -236,6 +347,13 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
   playfieldScale: 1.0,
   laneWidthPx: 68,
   noteStyle: 'bars',
+  noteColorMode: 'lane',
+  laneColorPreset: 'classic',
+  customLaneColors: {
+    '4K': [...DEFAULT_CUSTOM_LANE_COLORS['4K']] as [string, string, string, string],
+    '6K': [...DEFAULT_CUSTOM_LANE_COLORS['6K']] as [string, string, string, string, string, string],
+  },
+  showKpsOverlay: true,
   receptorPositionPct: 84,
   playingBarHeightPx: 18,
   playingBarLineThicknessPx: 2,
@@ -245,18 +363,32 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
   laneCoverPct: 0,
 };
 
+export const DEFAULT_CUSTOM_WINDOWS: TimingWindows = {
+  marvelous: 20,
+  perfect: 42,
+  great: 80,
+  good: 120,
+  bad: 160,
+};
+
 export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
   judgementPreset: 'standard',
+  customWindows: { ...DEFAULT_CUSTOM_WINDOWS },
   tailReleaseMode: 'lenient',
 };
 
 export const DEFAULT_PATTERN_WEIGHTS: PatternWeights = {
-  stairs: 20,
-  chords: 15,
-  trills: 20,
-  jacks: 10,
-  streams: 25,
-  ln_hybrids: 10,
+  stairs: 15,
+  chords: 10,
+  trills: 12,
+  jacks: 6,
+  streams: 18,
+  jumpstreams: 12,
+  handstreams: 6,
+  chordjacks: 6,
+  minijacks: 5,
+  ln_hybrids: 5,
+  inverse_ln: 5,
 };
 
 export const DEFAULT_DRILL_CONFIG: DrillConfig = {
@@ -273,6 +405,10 @@ export const DEFAULT_DRILL_CONFIG: DrillConfig = {
   minHoldBeats: 0.5,
   maxHoldBeats: 1.5,
   chordDensity: 0.2,
+  handBias: 0,
+  failCondition: 'none',
+  accuracyFloorPct: 95,
+  autoRestartOnFail: false,
   mirror: false,
   seed: 'vsrg-001',
   minReleaseGapMs: 80,
@@ -282,6 +418,34 @@ export const DEFAULT_DRILL_CONFIG: DrillConfig = {
   rampMeasuresPerStep: 4,
   rampMinAccuracy: 95,
 };
+
+export const BUILT_IN_PLAYLISTS: WarmupPlaylist[] = [
+  {
+    id: 'builtin-4k-warmup',
+    name: '10-Min 4K Warmup',
+    keyMode: '4K',
+    builtIn: true,
+    stages: [
+      { id: 'w1', patternType: 'stairs', bpm: 110, durationSeconds: 120, subdivision: 8, holdRatio: 0 },
+      { id: 'w2', patternType: 'trills', bpm: 125, durationSeconds: 120, subdivision: 16, holdRatio: 0 },
+      { id: 'w3', patternType: 'streams', bpm: 135, durationSeconds: 120, subdivision: 16, holdRatio: 0.1 },
+      { id: 'w4', patternType: 'jumpstreams', bpm: 130, durationSeconds: 120, subdivision: 16, holdRatio: 0 },
+      { id: 'w5', patternType: 'ln_hybrids', bpm: 120, durationSeconds: 120, subdivision: 8, holdRatio: 0.4 },
+    ],
+  },
+  {
+    id: 'builtin-6k-endurance',
+    name: '6K Endurance',
+    keyMode: '6K',
+    builtIn: true,
+    stages: [
+      { id: 'e1', patternType: 'stairs', bpm: 115, durationSeconds: 90, subdivision: 8, holdRatio: 0 },
+      { id: 'e2', patternType: 'streams', bpm: 130, durationSeconds: 120, subdivision: 16, holdRatio: 0 },
+      { id: 'e3', patternType: 'jumpstreams', bpm: 125, durationSeconds: 120, subdivision: 16, holdRatio: 0.05 },
+      { id: 'e4', patternType: 'inverse_ln', bpm: 115, durationSeconds: 90, subdivision: 8, holdRatio: 0.6 },
+    ],
+  },
+];
 
 export function createEmptyJudgementCounts(): JudgementCounts {
   return {
@@ -328,9 +492,14 @@ export function getPatternLabel(pattern: PatternType): string {
     stairs: 'Stairs',
     chords: 'Chords',
     trills: 'Trills',
-    jacks: 'Jacks / Minijacks',
-    streams: 'Streams / Jumpstreams',
+    jacks: 'Jacks / Anchors',
+    streams: 'Streams',
+    jumpstreams: 'Jumpstreams',
+    handstreams: 'Handstreams',
+    chordjacks: 'Chordjacks',
+    minijacks: 'Minijacks',
     ln_hybrids: 'LN Hybrids',
+    inverse_ln: 'Inverse LN',
     weighted_mix: 'Weighted Mix',
   };
   return labels[pattern];

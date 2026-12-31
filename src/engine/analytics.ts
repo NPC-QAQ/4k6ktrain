@@ -1,11 +1,13 @@
 import {
   createEmptyJudgementCounts,
+  type ChordSyncStats,
   type DrillConfig,
   type DrillResult,
   type Grade,
   type HitRecord,
   type JudgementCounts,
   type LaneStats,
+  type LnSplitStats,
 } from '../types/index.ts';
 import { JUDGEMENT_WEIGHTS } from './judgement.ts';
 
@@ -61,8 +63,7 @@ export function computeMeanOffset(hits: readonly HitRecord[]): number {
     }
   }
   if (errors.length === 0) return 0;
-  const sum = errors.reduce((acc, v) => acc + v, 0);
-  return sum / errors.length;
+  return errors.reduce((acc, v) => acc + v, 0) / errors.length;
 }
 
 /**
@@ -79,6 +80,78 @@ export function computeUnstableRate(hits: readonly HitRecord[]): number {
   const mean = errors.reduce((acc, v) => acc + v, 0) / errors.length;
   const variance = errors.reduce((acc, v) => acc + (v - mean) ** 2, 0) / errors.length;
   return 10 * Math.sqrt(variance);
+}
+
+/**
+ * Computes chord-sync spread (maxHitTime - minHitTime) across notes sharing the same target timestamp.
+ */
+export function computeChordSyncSpread(hits: readonly HitRecord[]): ChordSyncStats {
+  const groups = new Map<number, number[]>();
+  for (const h of hits) {
+    if (h.part === 'tail') continue;
+    if (h.actualTimeMs === null || !Number.isFinite(h.actualTimeMs)) continue;
+    const key = Math.round(h.targetTimeMs);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(h.actualTimeMs);
+  }
+
+  const spreads: number[] = [];
+  for (const times of groups.values()) {
+    if (times.length < 2) continue;
+    let minT = Infinity;
+    let maxT = -Infinity;
+    for (const t of times) {
+      if (t < minT) minT = t;
+      if (t > maxT) maxT = t;
+    }
+    spreads.push(maxT - minT);
+  }
+
+  if (spreads.length === 0) {
+    return { chordCount: 0, avgSpreadMs: 0, p95SpreadMs: 0 };
+  }
+  spreads.sort((a, b) => a - b);
+  const avg = spreads.reduce((acc, v) => acc + v, 0) / spreads.length;
+  const p95Idx = Math.min(spreads.length - 1, Math.floor(0.95 * (spreads.length - 1)));
+  return {
+    chordCount: spreads.length,
+    avgSpreadMs: avg,
+    p95SpreadMs: spreads[p95Idx],
+  };
+}
+
+/**
+ * Separates hold-head timing errors from hold-tail release timing errors.
+ */
+export function computeLnHeadTailSplit(hits: readonly HitRecord[]): LnSplitStats {
+  const heads = hits.filter((h) => h.part === 'head');
+  const tails = hits.filter((h) => h.part === 'tail');
+
+  let earlyReleases = 0;
+  let lateReleases = 0;
+  let lnDrops = 0;
+
+  for (const t of tails) {
+    if (t.isLnDrop) lnDrops += 1;
+    if (t.errorMs !== null && Number.isFinite(t.errorMs)) {
+      if (t.errorMs < -5) earlyReleases += 1;
+      else if (t.errorMs > 5) lateReleases += 1;
+    }
+  }
+
+  const lnDropRatePct = tails.length > 0 ? (lnDrops / tails.length) * 100 : 0;
+
+  return {
+    headCount: heads.length,
+    headMeanMs: computeMeanOffset(heads),
+    headUr: computeUnstableRate(heads),
+    tailCount: tails.length,
+    tailMeanMs: computeMeanOffset(tails),
+    tailUr: computeUnstableRate(tails),
+    earlyReleases,
+    lateReleases,
+    lnDropRatePct,
+  };
 }
 
 export function computePerLaneStats(
@@ -110,6 +183,7 @@ export function computePerLaneStats(
       misses,
       lnDrops,
       meanOffsetMs: computeMeanOffset(laneHits),
+      unstableRate: computeUnstableRate(laneHits),
       judgements,
     };
   });
@@ -160,6 +234,10 @@ export function buildDrillResult(params: {
   avgNps: number;
   peakNps: number;
   peakBpmReached: number;
+  chartTitle?: string;
+  rate?: number;
+  failed?: boolean;
+  failReason?: string;
   rampStoppedReason?: 'accuracy_dip' | 'max_bpm_reached' | 'manual_stop';
 }): DrillResult {
   const {
@@ -170,6 +248,10 @@ export function buildDrillResult(params: {
     avgNps,
     peakNps,
     peakBpmReached,
+    chartTitle,
+    rate,
+    failed,
+    failReason,
     rampStoppedReason,
   } = params;
 
@@ -182,6 +264,8 @@ export function buildDrillResult(params: {
   const grade = computeGrade(accuracy, judgements);
   const meanOffsetMs = computeMeanOffset(hitLog);
   const unstableRate = computeUnstableRate(hitLog);
+  const chordSync = computeChordSyncSpread(hitLog);
+  const lnSplit = computeLnHeadTailSplit(hitLog);
   const laneCount: 4 | 6 = config.keyMode === '4K' ? 4 : 6;
   const laneStats = computePerLaneStats(hitLog, laneCount);
 
@@ -191,9 +275,13 @@ export function buildDrillResult(params: {
     trainingMode: config.trainingMode,
     keyMode: config.keyMode,
     patternType: config.patternType,
+    chartTitle,
+    rate,
     bpm: config.bpm,
     peakBpmReached,
     rampStoppedReason,
+    failed,
+    failReason,
     subdivision: config.subdivision,
     holdRatio: config.holdRatio,
     mirror: config.mirror,
@@ -208,6 +296,8 @@ export function buildDrillResult(params: {
     judgements,
     meanOffsetMs,
     unstableRate,
+    chordSync,
+    lnSplit,
     laneStats,
     hitLog: [...hitLog],
     configSnapshot: {

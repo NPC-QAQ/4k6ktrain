@@ -4,20 +4,28 @@ import {
   Square,
   Pause,
   Settings,
-  History,
+  TrendingUp,
   Activity,
   RotateCcw,
   SlidersHorizontal,
+  ListMusic,
+  FileMusic,
 } from 'lucide-react';
 import { AudioClock } from './engine/audio.ts';
 import { InputManager } from './engine/input.ts';
 import { JudgementEngine } from './engine/judgement.ts';
 import { SessionController } from './engine/sessionController.ts';
+import { parseOsuChart } from './engine/parsers/osuParser.ts';
+import { parseSmChart } from './engine/parsers/smParser.ts';
+import type { ImportedChart } from './engine/parsers/types.ts';
 import {
   appendDrillHistory,
   clearDrillHistory,
   loadDrillHistory,
   loadPersistedSettings,
+  loadPlaylists,
+  saveCustomPlaylists,
+  saveDrillHistory,
   savePersistedSettings,
 } from './engine/storage.ts';
 import { PlayfieldCanvas, type PlayfieldHudRef } from './components/PlayfieldCanvas.tsx';
@@ -25,7 +33,11 @@ import { ConfigDrawer } from './components/ConfigDrawer.tsx';
 import { SettingsDrawer } from './components/SettingsDrawer.tsx';
 import { CalibrationModal } from './components/CalibrationModal.tsx';
 import { ResultsModal } from './components/ResultsModal.tsx';
-import { HistoryModal } from './components/HistoryModal.tsx';
+import { ProgressModal } from './components/ProgressModal.tsx';
+import { PlaylistModal } from './components/PlaylistModal.tsx';
+import { ImportChartModal } from './components/ImportChartModal.tsx';
+import { ChartLoopBar, type ChartLoopSettings } from './components/ChartLoopBar.tsx';
+import { KeyboardTesterModal } from './components/KeyboardTesterModal.tsx';
 import {
   getPatternLabel,
   type AudioSettings,
@@ -33,8 +45,10 @@ import {
   type DrillHistoryEntry,
   type DrillResult,
   type GameplaySettings,
+  type HitsoundPack,
   type KeybindsConfig,
   type VisualSettings,
+  type WarmupPlaylist,
 } from './types/index.ts';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -45,7 +59,6 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 export default function App() {
-  // Load persisted settings & history once synchronously on mount
   const initialRef = useRef<ReturnType<typeof loadPersistedSettings> | null>(null);
   if (initialRef.current === null) {
     initialRef.current = loadPersistedSettings();
@@ -58,17 +71,36 @@ export default function App() {
   const [gameplay, setGameplay] = useState<GameplaySettings>(initial.gameplay);
   const [drillConfig, setDrillConfig] = useState<DrillConfig>(initial.drillConfig);
   const [history, setHistory] = useState<DrillHistoryEntry[]>(() => loadDrillHistory());
+  const [playlists, setPlaylists] = useState<WarmupPlaylist[]>(() => loadPlaylists());
+
+  // Imported chart & A-B loop state
+  const [importedChart, setImportedChart] = useState<ImportedChart | null>(null);
+  const [loopSettings, setLoopSettings] = useState<ChartLoopSettings>({
+    rate: 1.0,
+    startMeasure: 0,
+    endMeasure: 8,
+    countIn: true,
+    autoRampRate: false,
+    targetAccPct: 95,
+  });
+
+  // Active playlist execution state
+  const activePlaylistRef = useRef<{ playlist: WarmupPlaylist; stageIdx: number } | null>(null);
 
   const [configOpen, setConfigOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [keyboardTestOpen, setKeyboardTestOpen] = useState(false);
   const [latestResult, setLatestResult] = useState<DrillResult | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [windowDropActive, setWindowDropActive] = useState(false);
 
   const clockRef = useRef<AudioClock | null>(null);
   const inputRef = useRef<InputManager | null>(null);
@@ -76,6 +108,7 @@ export default function App() {
     new JudgementEngine({
       laneCount: initial.drillConfig.keyMode === '4K' ? 4 : 6,
       preset: initial.gameplay.judgementPreset,
+      customWindows: initial.gameplay.customWindows,
       tailMode: initial.gameplay.tailReleaseMode,
     })
   );
@@ -91,11 +124,49 @@ export default function App() {
     isPaused: false,
   });
 
+  const latestConfigRef = useRef(drillConfig);
+  latestConfigRef.current = drillConfig;
+  const importedChartRef = useRef(importedChart);
+  importedChartRef.current = importedChart;
+  const loopSettingsRef = useRef(loopSettings);
+  loopSettingsRef.current = loopSettings;
+
   const showToast = useCallback((text: string, durationMs = 1200) => {
     hudRef.current.toastText = text;
     toastClearAtRef.current =
       (typeof performance !== 'undefined' ? performance.now() : Date.now()) + durationMs;
   }, []);
+
+  const startStage = useCallback(
+    (playlist: WarmupPlaylist, stageIdx: number) => {
+      const session = sessionRef.current;
+      const stage = playlist.stages[stageIdx];
+      if (!session || !stage) return;
+      const cfg: DrillConfig = {
+        ...latestConfigRef.current,
+        trainingMode: 'timed',
+        keyMode: playlist.keyMode,
+        patternType: stage.patternType,
+        bpm: stage.bpm,
+        lengthUnit: 'seconds',
+        lengthSeconds: stage.durationSeconds,
+        subdivision: stage.subdivision,
+        holdRatio: stage.holdRatio,
+        seed: `${playlist.id}-s${stageIdx + 1}-${Date.now() % 1000}`,
+      };
+      inputRef.current?.resetKpsStats();
+      inputRef.current?.setKeyMode(cfg.keyMode);
+      judgementRef.current.setLaneCount(cfg.keyMode === '4K' ? 4 : 6);
+      setDrillConfig(cfg);
+      session.start(cfg);
+      hudRef.current.isPlaying = true;
+      hudRef.current.isPaused = false;
+      hudRef.current.bannerText = `STAGE ${stageIdx + 1}/${playlist.stages.length} · ${getPatternLabel(stage.patternType)} · ${stage.bpm} BPM`;
+      setIsPlaying(true);
+      setIsPaused(false);
+    },
+    []
+  );
 
   // Initialize core engines once
   useEffect(() => {
@@ -105,7 +176,33 @@ export default function App() {
     const session = new SessionController({
       clock,
       judgement: judgementRef.current,
+      onAutoRestart: () => {
+        const ch = importedChartRef.current;
+        if (ch) {
+          session.startImportedChart(ch, latestConfigRef.current, loopSettingsRef.current);
+        } else {
+          session.start(latestConfigRef.current);
+        }
+        inputRef.current?.resetKpsStats();
+      },
+      onRateChange: (nextRate) => {
+        setLoopSettings((s) => ({ ...s, rate: nextRate }));
+      },
       onComplete: (result) => {
+        setHistory((prev) => appendDrillHistory(prev, result));
+
+        // Check if running a multi-stage Warmup Playlist
+        const plState = activePlaylistRef.current;
+        if (plState && !result.failed && plState.stageIdx + 1 < plState.playlist.stages.length) {
+          const nextIdx = plState.stageIdx + 1;
+          activePlaylistRef.current = { playlist: plState.playlist, stageIdx: nextIdx };
+          setTimeout(() => {
+            startStage(plState.playlist, nextIdx);
+          }, 900);
+          return;
+        }
+        activePlaylistRef.current = null;
+
         hudRef.current.isPlaying = false;
         hudRef.current.isPaused = false;
         hudRef.current.bannerText = null;
@@ -114,7 +211,6 @@ export default function App() {
         setIsPlaying(false);
         setIsPaused(false);
         setLatestResult(result);
-        setHistory((prev) => appendDrillHistory(prev, result));
       },
       onBanner: (text) => {
         hudRef.current.bannerText = text;
@@ -148,7 +244,10 @@ export default function App() {
       },
       onLaneRelease: (ev) => {
         if (session.getIsPlaying() && !session.getIsPaused()) {
-          judgementRef.current.handleRelease(ev.lane, ev.songTimeMs);
+          const relJudge = judgementRef.current.handleRelease(ev.lane, ev.songTimeMs);
+          if (relJudge !== null && relJudge !== 'miss') {
+            clock.triggerLnReleaseTick();
+          }
         }
       },
     });
@@ -163,12 +262,12 @@ export default function App() {
       inputRef.current = null;
       clockRef.current = null;
     };
-  }, [initial.drillConfig.keyMode, initial.keybinds]);
+  }, [initial.drillConfig.keyMode, initial.keybinds, startStage]);
 
   // Persist settings to localStorage whenever they change
   useEffect(() => {
     savePersistedSettings({
-      version: 1,
+      version: 2,
       keybinds,
       audio,
       visual,
@@ -187,17 +286,33 @@ export default function App() {
     clock.setBackingStyle(audio.backingStyle);
     clock.setHitsoundEnabled(audio.hitsoundEnabled);
     clock.setHitsoundVolume(audio.hitsoundVolume);
+    clock.setHitsoundPack(audio.hitsoundPack);
+    clock.setLnReleaseTickEnabled(audio.lnReleaseTickEnabled);
+    clock.setLnReleaseTickVolume(audio.lnReleaseTickVolume);
   }, [audio]);
 
   // Sync gameplay settings to JudgementEngine
   useEffect(() => {
     judgementRef.current.setPreset(gameplay.judgementPreset);
+    judgementRef.current.setCustomWindows(gameplay.customWindows);
     judgementRef.current.setTailMode(gameplay.tailReleaseMode);
     judgementRef.current.setLaneCount(drillConfig.keyMode === '4K' ? 4 : 6);
-  }, [gameplay, drillConfig.keyMode]);
+    judgementRef.current.setFailConfig({
+      condition: drillConfig.failCondition,
+      accuracyFloorPct: drillConfig.accuracyFloorPct,
+    });
+  }, [gameplay, drillConfig.keyMode, drillConfig.failCondition, drillConfig.accuracyFloorPct]);
 
   // Sync keybinds & modal gating to InputManager
-  const anyModalOpen = settingsOpen || calibrationOpen || historyOpen || latestResult !== null;
+  const anyModalOpen =
+    settingsOpen ||
+    calibrationOpen ||
+    progressOpen ||
+    playlistOpen ||
+    importOpen ||
+    keyboardTestOpen ||
+    latestResult !== null;
+
   useEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -206,32 +321,70 @@ export default function App() {
     input.setEnabled(!anyModalOpen);
   }, [drillConfig.keyMode, keybinds, anyModalOpen]);
 
+  const handleLoadImportedChart = useCallback((chart: ImportedChart) => {
+    setImportedChart(chart);
+    setDrillConfig((c) => ({ ...c, keyMode: chart.keyMode, bpm: Math.round(chart.bpm) }));
+    setLoopSettings({
+      rate: 1.0,
+      startMeasure: 0,
+      endMeasure: Math.min(chart.totalMeasures, 16),
+      countIn: true,
+      autoRampRate: false,
+      targetAccPct: 95,
+    });
+    showToast(`Loaded: ${chart.title} (${chart.keyMode})`, 1800);
+  }, [showToast]);
+
   const startDrill = useCallback(
     (overrideConfig?: DrillConfig) => {
       const session = sessionRef.current;
       if (!session) return;
-      const cfg = overrideConfig ?? drillConfig;
-      if (overrideConfig) {
-        setDrillConfig(overrideConfig);
-      }
+      activePlaylistRef.current = null;
       setLatestResult(null);
       setSettingsOpen(false);
-      setHistoryOpen(false);
+      setProgressOpen(false);
+      setPlaylistOpen(false);
+      setImportOpen(false);
       setCalibrationOpen(false);
-      judgementRef.current.setLaneCount(cfg.keyMode === '4K' ? 4 : 6);
-      inputRef.current?.setKeyMode(cfg.keyMode);
-      session.start(cfg);
+      setKeyboardTestOpen(false);
+      inputRef.current?.resetKpsStats();
+
+      if (importedChart && !overrideConfig) {
+        judgementRef.current.setLaneCount(importedChart.laneCount);
+        inputRef.current?.setKeyMode(importedChart.keyMode);
+        session.startImportedChart(importedChart, drillConfig, loopSettings);
+      } else {
+        const cfg = overrideConfig ?? drillConfig;
+        if (overrideConfig) {
+          setDrillConfig(overrideConfig);
+          setImportedChart(null);
+        }
+        judgementRef.current.setLaneCount(cfg.keyMode === '4K' ? 4 : 6);
+        inputRef.current?.setKeyMode(cfg.keyMode);
+        session.start(cfg);
+      }
       hudRef.current.isPlaying = true;
       hudRef.current.isPaused = false;
       setIsPlaying(true);
       setIsPaused(false);
     },
-    [drillConfig]
+    [drillConfig, importedChart, loopSettings]
+  );
+
+  const runPlaylist = useCallback(
+    (playlist: WarmupPlaylist) => {
+      if (playlist.stages.length === 0) return;
+      setImportedChart(null);
+      activePlaylistRef.current = { playlist, stageIdx: 0 };
+      startStage(playlist, 0);
+    },
+    [startStage]
   );
 
   const stopDrill = useCallback((emitResults = false) => {
     const session = sessionRef.current;
     if (!session) return;
+    activePlaylistRef.current = null;
     session.stop(emitResults);
     hudRef.current.isPlaying = false;
     hudRef.current.isPaused = false;
@@ -255,29 +408,60 @@ export default function App() {
     startDrill();
   }, [startDrill]);
 
+  // Global drag-and-drop for .osu / .sm files anywhere on the app
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) {
+        e.preventDefault();
+        setWindowDropActive(true);
+      }
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) setWindowDropActive(false);
+    };
+    const onDrop = async (e: DragEvent) => {
+      setWindowDropActive(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.osu') && !lower.endsWith('.sm')) return;
+      e.preventDefault();
+      const text = await file.text();
+      if (lower.endsWith('.osu')) {
+        const res = parseOsuChart(text);
+        if (res.ok) handleLoadImportedChart(res.chart);
+      } else {
+        const res = parseSmChart(text);
+        if (res.ok && res.result.difficulties.length === 1) {
+          handleLoadImportedChart(res.result.difficulties[0]);
+        } else if (res.ok) {
+          setImportOpen(true);
+        }
+      }
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleLoadImportedChart]);
+
   // Global keyboard-first shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
 
-      // Escape: close top-most modal/drawer, or pause/resume active drill
       if (e.code === 'Escape') {
-        if (settingsOpen) {
-          setSettingsOpen(false);
-          return;
-        }
-        if (historyOpen) {
-          setHistoryOpen(false);
-          return;
-        }
-        if (latestResult !== null) {
-          setLatestResult(null);
-          return;
-        }
-        if (calibrationOpen) {
-          setCalibrationOpen(false);
-          return;
-        }
+        if (settingsOpen) return setSettingsOpen(false);
+        if (progressOpen) return setProgressOpen(false);
+        if (playlistOpen) return setPlaylistOpen(false);
+        if (importOpen) return setImportOpen(false);
+        if (keyboardTestOpen) return setKeyboardTestOpen(false);
+        if (latestResult !== null) return setLatestResult(null);
+        if (calibrationOpen) return setCalibrationOpen(false);
         if (isPlaying) {
           e.preventDefault();
           togglePause();
@@ -287,7 +471,6 @@ export default function App() {
 
       if (isEditableTarget(e.target) || anyModalOpen) return;
 
-      // Quick Restart (` or R when paused/endless & not conflicting with gameplay keys)
       if (e.code === 'Backquote') {
         e.preventDefault();
         restartDrill();
@@ -305,14 +488,12 @@ export default function App() {
         return;
       }
 
-      // Start drill with Enter when stopped
       if (e.code === 'Enter' && !isPlaying) {
         e.preventDefault();
         startDrill();
         return;
       }
 
-      // Scroll speed - / = (+)
       if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
         e.preventDefault();
         setVisual((v) => {
@@ -332,7 +513,6 @@ export default function App() {
         return;
       }
 
-      // Live BPM +/- hotkeys: [ / ]
       if (e.code === 'BracketLeft') {
         e.preventDefault();
         if (isPlaying && drillConfig.trainingMode === 'endless') {
@@ -362,7 +542,6 @@ export default function App() {
         return;
       }
 
-      // Settings shortcut (,) when not actively playing
       if (e.code === 'Comma' && !isPlaying) {
         e.preventDefault();
         setSettingsOpen((o) => !o);
@@ -373,7 +552,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     settingsOpen,
-    historyOpen,
+    progressOpen,
+    playlistOpen,
+    importOpen,
+    keyboardTestOpen,
     calibrationOpen,
     latestResult,
     isPlaying,
@@ -413,11 +595,15 @@ export default function App() {
     });
   };
 
+  const handlePreviewHitsound = useCallback((pack: HitsoundPack) => {
+    clockRef.current?.triggerHitsound(pack);
+  }, []);
+
   return (
     <div className="h-[100dvh] w-screen safe-shell flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Studio Header */}
       <header className="h-10 sm:h-12 [@media(max-height:500px)]:h-10 shrink-0 border-b border-slate-800 bg-slate-900/95 px-2.5 sm:px-4 flex items-center justify-between gap-2 sm:gap-4 z-30">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           {!isPlaying && (
             <button
               type="button"
@@ -431,36 +617,54 @@ export default function App() {
           )}
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]" />
-            <span className="font-bold text-sm tracking-tight text-white">
-              VSRG Trainer
-            </span>
+            <span className="font-bold text-sm tracking-tight text-white">VSRG Trainer</span>
           </div>
           <span className="hidden md:inline-block h-4 w-px bg-slate-700" />
           <div className="hidden md:flex items-center gap-2 text-xs font-mono text-slate-400 truncate">
             <span className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-semibold">
               {drillConfig.keyMode}
             </span>
-            <span className="text-slate-200 font-sans font-medium">
-              {getPatternLabel(drillConfig.patternType)}
+            <span className="text-slate-200 font-sans font-medium truncate">
+              {importedChart ? importedChart.title : getPatternLabel(drillConfig.patternType)}
             </span>
-            <span className="hidden lg:inline">·</span>
-            <span className="hidden lg:inline">
-              {drillConfig.trainingMode === 'ramp'
+            <span className="hidden xl:inline">·</span>
+            <span className="hidden xl:inline">
+              {importedChart
+                ? `${loopSettings.rate.toFixed(2)}x`
+                : drillConfig.trainingMode === 'ramp'
                 ? `Ramp ${drillConfig.rampStartBpm}→${drillConfig.rampMaxBpm}`
                 : `${drillConfig.bpm} BPM`}
             </span>
-            <span className="hidden lg:inline">·</span>
-            <span className="hidden lg:inline">1/{drillConfig.subdivision}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {!isPlaying ? (
             <>
               <button
                 type="button"
+                onClick={() => setImportOpen(true)}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                title="Import .osu / .sm Chart"
+                aria-label="Import chart"
+              >
+                <FileMusic className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="hidden lg:inline">Import</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlaylistOpen(true)}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                title="Warmup Playlists"
+                aria-label="Open playlists"
+              >
+                <ListMusic className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden lg:inline">Playlists</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setCalibrationOpen(true)}
-                className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+                className="hidden md:flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
                 title="Calibrate Offset"
               >
                 <Activity className="w-3.5 h-3.5 text-cyan-400" />
@@ -470,17 +674,18 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setHistoryOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
-                aria-label="Open history"
+                onClick={() => setProgressOpen(true)}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                aria-label="Open progress dashboard"
+                title="Progress Dashboard"
               >
-                <History className="w-3.5 h-3.5 text-slate-300" />
-                <span className="hidden sm:inline">History</span>
+                <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden sm:inline">Progress</span>
               </button>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
                 aria-label="Open settings"
               >
                 <Settings className="w-3.5 h-3.5 text-slate-300" />
@@ -489,10 +694,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => startDrill()}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors shadow-sm shadow-cyan-500/30"
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-sm shadow-cyan-500/30"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                Start Drill
+                <span>Start</span>
               </button>
             </>
           ) : (
@@ -500,7 +705,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={togglePause}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
               >
                 <Pause className="w-3.5 h-3.5" />
                 {isPaused ? 'Resume' : 'Pause'}
@@ -508,7 +713,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={restartDrill}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition-colors"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
                 title="Quick Restart (`)"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -517,7 +722,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => stopDrill(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 transition-colors"
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300"
               >
                 <Square className="w-3.5 h-3.5" />
                 Finish
@@ -527,8 +732,21 @@ export default function App() {
         </div>
       </header>
 
+      {/* Imported Chart A-B Loop Bar */}
+      {importedChart && (
+        <ChartLoopBar
+          chart={importedChart}
+          settings={loopSettings}
+          onChange={setLoopSettings}
+          onUnload={() => {
+            if (isPlaying) stopDrill(false);
+            setImportedChart(null);
+          }}
+        />
+      )}
+
       {/* Main Studio Area */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <ConfigDrawer
           config={drillConfig}
           visual={visual}
@@ -552,6 +770,16 @@ export default function App() {
             hudRef={hudRef}
           />
         </main>
+
+        {/* Window-level drag-and-drop overlay */}
+        {windowDropActive && (
+          <div className="fixed inset-0 z-50 pointer-events-none bg-cyan-950/60 border-4 border-dashed border-cyan-400 flex items-center justify-center">
+            <div className="rounded-2xl bg-slate-900/95 border border-cyan-400 px-8 py-5 text-center shadow-2xl">
+              <div className="text-lg font-bold text-white">Drop .osu or .sm Chart</div>
+              <div className="text-xs text-cyan-300 mt-1">Auto-detects 4K / 6K mania &amp; holds</div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modals & Drawers */}
@@ -567,6 +795,8 @@ export default function App() {
         gameplay={gameplay}
         onChangeGameplay={setGameplay}
         onOpenCalibration={() => setCalibrationOpen(true)}
+        onOpenKeyboardTester={() => setKeyboardTestOpen(true)}
+        onPreviewHitsound={handlePreviewHitsound}
       />
 
       <CalibrationModal
@@ -574,6 +804,30 @@ export default function App() {
         currentOffsetMs={audio.audioOffsetMs}
         onApplyOffset={(ms) => setAudio((a) => ({ ...a, audioOffsetMs: ms }))}
         onClose={() => setCalibrationOpen(false)}
+      />
+
+      <PlaylistModal
+        isOpen={playlistOpen}
+        playlists={playlists}
+        onSavePlaylists={(next) => {
+          setPlaylists(next);
+          saveCustomPlaylists(next);
+        }}
+        onRunPlaylist={runPlaylist}
+        onClose={() => setPlaylistOpen(false)}
+      />
+
+      <ImportChartModal
+        isOpen={importOpen}
+        onImportChart={handleLoadImportedChart}
+        onClose={() => setImportOpen(false)}
+      />
+
+      <KeyboardTesterModal
+        isOpen={keyboardTestOpen}
+        keyMode={drillConfig.keyMode}
+        keybinds={keybinds}
+        onClose={() => setKeyboardTestOpen(false)}
       />
 
       <ResultsModal
@@ -585,17 +839,23 @@ export default function App() {
         onClose={() => setLatestResult(null)}
       />
 
-      <HistoryModal
-        isOpen={historyOpen}
+      <ProgressModal
+        isOpen={progressOpen}
         history={history}
+        onImportHistory={(entries) => {
+          const merged = [...entries, ...history].slice(0, 250);
+          setHistory(merged);
+          saveDrillHistory(merged);
+        }}
         onLoadConfig={(cfg) => {
+          setImportedChart(null);
           setDrillConfig({ ...cfg, patternWeights: { ...cfg.patternWeights } });
         }}
         onClearHistory={() => {
           clearDrillHistory();
           setHistory([]);
         }}
-        onClose={() => setHistoryOpen(false)}
+        onClose={() => setProgressOpen(false)}
       />
     </div>
   );

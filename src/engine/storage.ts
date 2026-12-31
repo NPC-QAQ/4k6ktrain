@@ -1,5 +1,8 @@
 import {
+  BUILT_IN_PLAYLISTS,
   DEFAULT_AUDIO_SETTINGS,
+  DEFAULT_CUSTOM_LANE_COLORS,
+  DEFAULT_CUSTOM_WINDOWS,
   DEFAULT_DRILL_CONFIG,
   DEFAULT_GAMEPLAY_SETTINGS,
   DEFAULT_KEYBINDS,
@@ -10,12 +13,14 @@ import {
   type KeyMode,
   type PatternType,
   type PersistedSettings,
+  type WarmupPlaylist,
 } from '../types/index.ts';
 
 const SETTINGS_KEY = 'vsrg_trainer_v1_settings';
 const HISTORY_KEY = 'vsrg_trainer_v1_history';
-const MAX_HISTORY_ENTRIES = 100;
-const CURRENT_VERSION = 1;
+const PLAYLISTS_KEY = 'vsrg_trainer_v1_playlists';
+const MAX_HISTORY_ENTRIES = 250;
+const CURRENT_VERSION = 2;
 
 export function getDefaultPersistedSettings(): PersistedSettings {
   return {
@@ -25,8 +30,17 @@ export function getDefaultPersistedSettings(): PersistedSettings {
       '6K': [...DEFAULT_KEYBINDS['6K']] as [string, string, string, string, string, string],
     },
     audio: { ...DEFAULT_AUDIO_SETTINGS },
-    visual: { ...DEFAULT_VISUAL_SETTINGS },
-    gameplay: { ...DEFAULT_GAMEPLAY_SETTINGS },
+    visual: {
+      ...DEFAULT_VISUAL_SETTINGS,
+      customLaneColors: {
+        '4K': [...DEFAULT_CUSTOM_LANE_COLORS['4K']] as [string, string, string, string],
+        '6K': [...DEFAULT_CUSTOM_LANE_COLORS['6K']] as [string, string, string, string, string, string],
+      },
+    },
+    gameplay: {
+      ...DEFAULT_GAMEPLAY_SETTINGS,
+      customWindows: { ...DEFAULT_CUSTOM_WINDOWS },
+    },
     drillConfig: {
       ...DEFAULT_DRILL_CONFIG,
       patternWeights: { ...DEFAULT_PATTERN_WEIGHTS },
@@ -47,6 +61,10 @@ export function loadPersistedSettings(): PersistedSettings {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
     const rawVisual = (parsed.visual ?? {}) as Partial<PersistedSettings['visual']>;
+    const rawAudio = (parsed.audio ?? {}) as Partial<PersistedSettings['audio']>;
+    const rawGameplay = (parsed.gameplay ?? {}) as Partial<PersistedSettings['gameplay']>;
+    const rawDrill = (parsed.drillConfig ?? {}) as Partial<PersistedSettings['drillConfig']>;
+
     const visual: PersistedSettings['visual'] = {
       ...fallback.visual,
       ...rawVisual,
@@ -54,6 +72,28 @@ export function loadPersistedSettings(): PersistedSettings {
         typeof rawVisual.autoResize === 'boolean'
           ? rawVisual.autoResize
           : fallback.visual.autoResize,
+      showKpsOverlay:
+        typeof rawVisual.showKpsOverlay === 'boolean'
+          ? rawVisual.showKpsOverlay
+          : fallback.visual.showKpsOverlay,
+      noteColorMode: rawVisual.noteColorMode === 'snap' ? 'snap' : 'lane',
+      laneColorPreset:
+        rawVisual.laneColorPreset &&
+        ['classic', 'o2jam', 'quaver', 'cyber', 'custom'].includes(rawVisual.laneColorPreset)
+          ? rawVisual.laneColorPreset
+          : fallback.visual.laneColorPreset,
+      customLaneColors: {
+        '4K':
+          Array.isArray(rawVisual.customLaneColors?.['4K']) &&
+          rawVisual.customLaneColors['4K'].length === 4
+            ? (rawVisual.customLaneColors['4K'] as [string, string, string, string])
+            : fallback.visual.customLaneColors['4K'],
+        '6K':
+          Array.isArray(rawVisual.customLaneColors?.['6K']) &&
+          rawVisual.customLaneColors['6K'].length === 6
+            ? (rawVisual.customLaneColors['6K'] as [string, string, string, string, string, string])
+            : fallback.visual.customLaneColors['6K'],
+      },
       scrollWindowMs: clampNum(rawVisual.scrollWindowMs, 300, 1200, fallback.visual.scrollWindowMs),
       playfieldScale: clampNum(rawVisual.playfieldScale, 0.5, 1.6, fallback.visual.playfieldScale),
       laneWidthPx: clampNum(rawVisual.laneWidthPx, 36, 180, fallback.visual.laneWidthPx),
@@ -84,6 +124,59 @@ export function loadPersistedSettings(): PersistedSettings {
       lanePaddingPx: clampNum(rawVisual.lanePaddingPx, 0, 12, fallback.visual.lanePaddingPx),
       laneCoverPct: clampNum(rawVisual.laneCoverPct, 0, 60, fallback.visual.laneCoverPct),
     };
+
+    const audio: PersistedSettings['audio'] = {
+      ...fallback.audio,
+      ...rawAudio,
+      lnReleaseTickEnabled:
+        typeof rawAudio.lnReleaseTickEnabled === 'boolean'
+          ? rawAudio.lnReleaseTickEnabled
+          : fallback.audio.lnReleaseTickEnabled,
+      lnReleaseTickVolume: clampNum(
+        rawAudio.lnReleaseTickVolume,
+        0,
+        1,
+        fallback.audio.lnReleaseTickVolume
+      ),
+    };
+
+    const gameplay: PersistedSettings['gameplay'] = {
+      ...fallback.gameplay,
+      ...rawGameplay,
+      customWindows: {
+        marvelous: clampNum(
+          rawGameplay.customWindows?.marvelous,
+          5,
+          80,
+          fallback.gameplay.customWindows.marvelous
+        ),
+        perfect: clampNum(
+          rawGameplay.customWindows?.perfect,
+          10,
+          120,
+          fallback.gameplay.customWindows.perfect
+        ),
+        great: clampNum(
+          rawGameplay.customWindows?.great,
+          20,
+          180,
+          fallback.gameplay.customWindows.great
+        ),
+        good: clampNum(
+          rawGameplay.customWindows?.good,
+          30,
+          240,
+          fallback.gameplay.customWindows.good
+        ),
+        bad: clampNum(
+          rawGameplay.customWindows?.bad,
+          40,
+          300,
+          fallback.gameplay.customWindows.bad
+        ),
+      },
+    };
+
     return {
       version: CURRENT_VERSION,
       keybinds: {
@@ -96,15 +189,26 @@ export function loadPersistedSettings(): PersistedSettings {
             ? (parsed.keybinds['6K'] as [string, string, string, string, string, string])
             : fallback.keybinds['6K'],
       },
-      audio: { ...fallback.audio, ...(parsed.audio ?? {}) },
+      audio,
       visual,
-      gameplay: { ...fallback.gameplay, ...(parsed.gameplay ?? {}) },
+      gameplay,
       drillConfig: {
         ...fallback.drillConfig,
-        ...(parsed.drillConfig ?? {}),
+        ...rawDrill,
+        handBias: clampNum(rawDrill.handBias, -100, 100, fallback.drillConfig.handBias),
+        accuracyFloorPct: clampNum(
+          rawDrill.accuracyFloorPct,
+          85,
+          99,
+          fallback.drillConfig.accuracyFloorPct
+        ),
+        autoRestartOnFail:
+          typeof rawDrill.autoRestartOnFail === 'boolean'
+            ? rawDrill.autoRestartOnFail
+            : fallback.drillConfig.autoRestartOnFail,
         patternWeights: {
           ...fallback.drillConfig.patternWeights,
-          ...(parsed.drillConfig?.patternWeights ?? {}),
+          ...(rawDrill.patternWeights ?? {}),
         },
       },
     };
@@ -134,6 +238,15 @@ export function loadDrillHistory(): DrillHistoryEntry[] {
   }
 }
 
+export function saveDrillHistory(entries: readonly DrillHistoryEntry[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, MAX_HISTORY_ENTRIES)));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 export function appendDrillHistory(
   existing: readonly DrillHistoryEntry[],
   result: DrillResult
@@ -144,6 +257,8 @@ export function appendDrillHistory(
     trainingMode: result.trainingMode,
     keyMode: result.keyMode,
     patternType: result.patternType,
+    chartTitle: result.chartTitle,
+    rate: result.rate,
     bpm: result.bpm,
     peakBpmReached: result.peakBpmReached,
     subdivision: result.subdivision,
@@ -155,19 +270,17 @@ export function appendDrillHistory(
     unstableRate: result.unstableRate,
     meanOffsetMs: result.meanOffsetMs,
     maxCombo: result.maxCombo,
+    peakNps: result.peakNps,
+    chordAvgSpreadMs: result.chordSync?.avgSpreadMs,
+    lnDropRatePct: result.lnSplit?.lnDropRatePct,
+    failed: result.failed,
     configSnapshot: {
       ...result.configSnapshot,
       patternWeights: { ...result.configSnapshot.patternWeights },
     },
   };
   const next = [entry, ...existing].slice(0, MAX_HISTORY_ENTRIES);
-  if (typeof window !== 'undefined' && window.localStorage) {
-    try {
-      window.localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      // Ignore quota errors
-    }
-  }
+  saveDrillHistory(next);
   return next;
 }
 
@@ -177,6 +290,33 @@ export function clearDrillHistory(): void {
     window.localStorage.removeItem(HISTORY_KEY);
   } catch {
     // Ignore
+  }
+}
+
+export function loadPlaylists(): WarmupPlaylist[] {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return BUILT_IN_PLAYLISTS.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s })) }));
+  }
+  try {
+    const raw = window.localStorage.getItem(PLAYLISTS_KEY);
+    const custom: WarmupPlaylist[] = raw ? JSON.parse(raw) : [];
+    const safeCustom = Array.isArray(custom) ? custom.filter((p) => !p.builtIn) : [];
+    return [
+      ...BUILT_IN_PLAYLISTS.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s })) })),
+      ...safeCustom,
+    ];
+  } catch {
+    return BUILT_IN_PLAYLISTS.map((p) => ({ ...p, stages: p.stages.map((s) => ({ ...s })) }));
+  }
+}
+
+export function saveCustomPlaylists(allPlaylists: readonly WarmupPlaylist[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const customOnly = allPlaylists.filter((p) => !p.builtIn);
+    window.localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(customOnly));
+  } catch {
+    // Ignore quota errors
   }
 }
 

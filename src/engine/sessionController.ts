@@ -8,6 +8,8 @@ import {
 } from './patternGenerator.ts';
 import { buildDrillResult, computeAccuracy } from './analytics.ts';
 import { createEmptyJudgementCounts } from '../types/index.ts';
+import type { ImportedChart } from './parsers/types.ts';
+import { applyRateAndLoop } from './rateAndLoop.ts';
 
 export interface RampEvaluation {
   action: 'speed_up' | 'stop_accuracy_dip' | 'stop_max_bpm';
@@ -36,6 +38,15 @@ export function evaluateRampBlock(params: {
   return { action: 'speed_up', nextBpm, blockAccuracy };
 }
 
+export interface ImportedRunOptions {
+  rate: number;
+  startMeasure: number;
+  endMeasure: number;
+  countIn: boolean;
+  autoRampRate: boolean;
+  targetAccPct: number;
+}
+
 export interface SessionSnapshot {
   isPlaying: boolean;
   isPaused: boolean;
@@ -50,10 +61,15 @@ export class SessionController {
   private readonly judgement: JudgementEngine;
   private readonly onComplete: (result: DrillResult) => void;
   private readonly onBanner?: (text: string | null) => void;
+  private readonly onAutoRestart?: () => void;
+  private readonly onRateChange?: (rate: number) => void;
 
   private activeConfig: DrillConfig | null = null;
   private streamGen: PatternStreamGenerator | null = null;
   private allGeneratedNotes: ChartNote[] = [];
+
+  private importedChart: ImportedChart | null = null;
+  private importedOptions: ImportedRunOptions | null = null;
 
   private isPlaying = false;
   private isPaused = false;
@@ -61,7 +77,6 @@ export class SessionController {
   private peakBpmReached = 120;
   private drillDurationMs = 0;
 
-  // Streaming / Ramp state
   private nextBlockStartMs = 0;
   private nextBeatOffset = 0;
   private rampStepIndex = 0;
@@ -75,11 +90,15 @@ export class SessionController {
     judgement: JudgementEngine;
     onComplete: (result: DrillResult) => void;
     onBanner?: (text: string | null) => void;
+    onAutoRestart?: () => void;
+    onRateChange?: (rate: number) => void;
   }) {
     this.clock = options.clock;
     this.judgement = options.judgement;
     this.onComplete = options.onComplete;
     this.onBanner = options.onBanner;
+    this.onAutoRestart = options.onAutoRestart;
+    this.onRateChange = options.onRateChange;
   }
 
   public getIsPlaying(): boolean {
@@ -95,6 +114,8 @@ export class SessionController {
   }
 
   public start(config: DrillConfig): void {
+    this.importedChart = null;
+    this.importedOptions = null;
     this.activeConfig = {
       ...config,
       patternWeights: { ...config.patternWeights },
@@ -109,6 +130,10 @@ export class SessionController {
 
     const laneCount: 4 | 6 = config.keyMode === '4K' ? 4 : 6;
     this.judgement.setLaneCount(laneCount);
+    this.judgement.setFailConfig({
+      condition: config.failCondition ?? 'none',
+      accuracyFloorPct: config.accuracyFloorPct ?? 95,
+    });
 
     if (config.trainingMode === 'timed') {
       const chart = generateChart(config);
@@ -141,7 +166,6 @@ export class SessionController {
       this.showBanner(`RAMP START · ${this.currentBpm} BPM`, 1600);
       this.clock.play(-1200, this.currentBpm);
     } else {
-      // Endless Practice
       this.currentBpm = Math.max(60, Math.min(260, config.bpm));
       this.peakBpmReached = this.currentBpm;
       this.streamGen = new PatternStreamGenerator({ ...config, bpm: this.currentBpm });
@@ -159,6 +183,48 @@ export class SessionController {
       this.judgement.loadNotes(firstNotes);
       this.clock.play(-1000, this.currentBpm);
     }
+  }
+
+  public startImportedChart(
+    chart: ImportedChart,
+    config: DrillConfig,
+    opts: ImportedRunOptions
+  ): void {
+    this.importedChart = chart;
+    this.importedOptions = { ...opts };
+    this.activeConfig = {
+      ...config,
+      keyMode: chart.keyMode,
+      patternWeights: { ...config.patternWeights },
+    };
+    this.streamGen = null;
+
+    const sliced = applyRateAndLoop(chart, {
+      rate: opts.rate,
+      startMeasure: opts.startMeasure,
+      endMeasure: opts.endMeasure,
+      mirror: config.mirror,
+    });
+
+    this.currentBpm = sliced.effectiveBpm;
+    this.peakBpmReached = sliced.effectiveBpm;
+    this.drillDurationMs = sliced.durationMs;
+    this.allGeneratedNotes = sliced.notes;
+    this.isPlaying = true;
+    this.isPaused = false;
+    this.judgement.setLaneCount(chart.laneCount);
+    this.judgement.setFailConfig({
+      condition: config.failCondition ?? 'none',
+      accuracyFloorPct: config.accuracyFloorPct ?? 95,
+    });
+    this.judgement.loadNotes(sliced.notes);
+
+    const leadInMs = opts.countIn ? -Math.max(1200, (60000 / Math.max(40, sliced.effectiveBpm)) * 4) : -800;
+    this.showBanner(
+      `${chart.title} · ${opts.rate.toFixed(2)}x · M${opts.startMeasure + 1}–${opts.endMeasure}`,
+      1800
+    );
+    this.clock.play(leadInMs, sliced.effectiveBpm);
   }
 
   public pause(): void {
@@ -179,7 +245,12 @@ export class SessionController {
     else this.pause();
   }
 
-  public stop(emitResults = false, reason: 'manual_stop' | 'accuracy_dip' | 'max_bpm_reached' = 'manual_stop'): void {
+  public stop(
+    emitResults = false,
+    reason: 'manual_stop' | 'accuracy_dip' | 'max_bpm_reached' = 'manual_stop',
+    failed = false,
+    failReason?: string
+  ): void {
     if (!this.isPlaying) return;
     const elapsedMs = Math.max(0, this.clock.getSongTimeMs());
     this.clock.stop();
@@ -190,7 +261,7 @@ export class SessionController {
 
     if (emitResults && this.activeConfig) {
       const durationMs =
-        this.activeConfig.trainingMode === 'timed'
+        this.activeConfig.trainingMode === 'timed' || this.importedChart
           ? Math.max(this.drillDurationMs, 1000)
           : Math.max(elapsedMs, 1000);
       const { avgNps, peakNps } = calculateNpsMetrics(this.allGeneratedNotes, durationMs);
@@ -202,15 +273,16 @@ export class SessionController {
         avgNps,
         peakNps,
         peakBpmReached: this.peakBpmReached,
+        chartTitle: this.importedChart?.title,
+        rate: this.importedOptions?.rate,
+        failed,
+        failReason,
         rampStoppedReason: this.activeConfig.trainingMode === 'ramp' ? reason : undefined,
       });
       this.onComplete(result);
     }
   }
 
-  /**
-   * Live BPM adjustment for Endless mode (`[` / `]` hotkeys).
-   */
   public adjustLiveBpm(delta: number): number {
     const next = Math.max(60, Math.min(260, this.currentBpm + delta));
     this.currentBpm = next;
@@ -246,6 +318,63 @@ export class SessionController {
       };
     }
 
+    // Fail Condition handling
+    if (this.judgement.isFailed()) {
+      const reason = this.judgement.getFailReason() ?? 'Failed';
+      if (this.activeConfig.autoRestartOnFail && this.onAutoRestart) {
+        this.onAutoRestart();
+        return {
+          isPlaying: true,
+          isPaused: false,
+          bannerText: 'AUTO-RESTART',
+          progressRatio: 0,
+          rampLabel: null,
+          currentBpm: this.currentBpm,
+        };
+      }
+      this.stop(true, 'manual_stop', true, reason);
+      return {
+        isPlaying: false,
+        isPaused: false,
+        bannerText: null,
+        progressRatio: null,
+        rampLabel: null,
+        currentBpm: this.currentBpm,
+      };
+    }
+
+    // Imported chart A-B loop & Auto-Ramp Rate
+    if (this.importedChart && this.importedOptions) {
+      const endGraceMs = this.judgement.getWindows().bad * 1.5 + 150;
+      const lastEnd =
+        this.allGeneratedNotes.length > 0
+          ? this.allGeneratedNotes[this.allGeneratedNotes.length - 1].endTimeMs
+          : this.drillDurationMs;
+      if (songTimeMs > lastEnd + endGraceMs && this.judgement.isComplete()) {
+        const loopAcc = this.judgement.getAccuracy();
+        if (this.importedOptions.autoRampRate && loopAcc >= this.importedOptions.targetAccPct && this.importedOptions.rate < 1.5) {
+          const nextRate = Math.min(1.5, Number((this.importedOptions.rate + 0.05).toFixed(2)));
+          this.onRateChange?.(nextRate);
+          this.startImportedChart(this.importedChart, this.activeConfig, {
+            ...this.importedOptions,
+            rate: nextRate,
+          });
+          this.showBanner(`LOOP CLEAR ${loopAcc.toFixed(1)}% → ${nextRate.toFixed(2)}x`, 2000);
+        } else {
+          this.stop(true);
+        }
+      }
+      return {
+        isPlaying: this.isPlaying,
+        isPaused: this.isPaused,
+        bannerText: this.bannerText,
+        progressRatio:
+          this.drillDurationMs > 0 ? Math.max(0, Math.min(1, songTimeMs / this.drillDurationMs)) : 0,
+        rampLabel: `${this.importedOptions.rate.toFixed(2)}x`,
+        currentBpm: this.currentBpm,
+      };
+    }
+
     const mode = this.activeConfig.trainingMode;
 
     if (mode === 'timed') {
@@ -269,7 +398,6 @@ export class SessionController {
     }
 
     if (mode === 'ramp') {
-      // Check if current ramp block finished (with grace window)
       const tailGrace = this.judgement.getWindows().bad + 80;
       if (songTimeMs >= this.rampBlockEndMs + tailGrace && this.streamGen) {
         const hits = this.judgement.getHitLog();
@@ -333,7 +461,6 @@ export class SessionController {
       };
     }
 
-    // Endless mode: keep at least 2 measures ahead, prune far-behind notes
     if (this.streamGen) {
       const lookaheadMs = 2 * 4 * (60000 / this.currentBpm);
       if (this.nextBlockStartMs - songTimeMs < lookaheadMs) {

@@ -18,7 +18,12 @@ const BASE_PATTERNS: readonly BasePatternType[] = [
   'trills',
   'jacks',
   'streams',
+  'jumpstreams',
+  'handstreams',
+  'chordjacks',
+  'minijacks',
   'ln_hybrids',
+  'inverse_ln',
 ];
 
 function getStepsPerBeat(subdivision: Subdivision): number {
@@ -57,7 +62,6 @@ export function calculateNpsMetrics(
   }
   const avgNps = notes.length / (durationMs / 1000);
 
-  // Sliding 1000ms window for peak NPS
   const sortedTimes = notes.map((n) => n.timeMs).sort((a, b) => a - b);
   let left = 0;
   let peak = 0;
@@ -84,7 +88,6 @@ export function validateChart(chart: Chart, minReleaseGapMs: number): Validation
   const errors: string[] = [];
   const laneCount = chart.laneCount;
 
-  // Group notes by lane sorted by timeMs
   const byLane: ChartNote[][] = Array.from({ length: laneCount }, () => []);
   for (let i = 0; i < chart.notes.length; i++) {
     const n = chart.notes[i];
@@ -101,7 +104,6 @@ export function validateChart(chart: Chart, minReleaseGapMs: number): Validation
     byLane[n.lane].push(n);
   }
 
-  // Check sorted global order
   for (let i = 1; i < chart.notes.length; i++) {
     if (chart.notes[i].timeMs + EPS < chart.notes[i - 1].timeMs) {
       errors.push(
@@ -111,7 +113,6 @@ export function validateChart(chart: Chart, minReleaseGapMs: number): Validation
     }
   }
 
-  // Per-lane overlap and minReleaseGapMs checks
   for (let lane = 0; lane < laneCount; lane++) {
     const laneNotes = byLane[lane].sort((a, b) => a.timeMs - b.timeMs);
     for (let i = 1; i < laneNotes.length; i++) {
@@ -130,10 +131,8 @@ export function validateChart(chart: Chart, minReleaseGapMs: number): Validation
             );
           }
         }
-      } else {
-        if (Math.abs(curr.timeMs - prev.timeMs) < EPS) {
-          errors.push(`Lane ${lane} duplicate tap at ${curr.timeMs.toFixed(2)}ms (${prev.id}, ${curr.id}).`);
-        }
+      } else if (Math.abs(curr.timeMs - prev.timeMs) < EPS) {
+        errors.push(`Lane ${lane} duplicate tap at ${curr.timeMs.toFixed(2)}ms (${prev.id}, ${curr.id}).`);
       }
     }
   }
@@ -159,7 +158,6 @@ export class PatternStreamGenerator {
   private lastNoteTimeMs: number[];
   private lastLaneUsed = -1;
 
-  // Phrase state for pattern continuity
   private activePattern: BasePatternType = 'streams';
   private phraseStepsLeft = 0;
   private stairCursor = 0;
@@ -170,6 +168,8 @@ export class PatternStreamGenerator {
   private jackLane = 0;
   private jackRepeatsLeft = 0;
   private jackChordMode = false;
+  private minijackLane = -1;
+  private minijackLeft = 0;
 
   constructor(config: DrillConfig) {
     this.config = config;
@@ -179,6 +179,29 @@ export class PatternStreamGenerator {
     this.laneBlockedUntilMs = new Array<number>(this.laneCount).fill(-Infinity);
     this.lastNoteTimeMs = new Array<number>(this.laneCount).fill(-Infinity);
     this.pickNewPhrase(this.config.patternType);
+  }
+
+  private getHandBias(): number {
+    const raw = typeof this.config.handBias === 'number' ? this.config.handBias : 0;
+    return Math.max(-100, Math.min(100, raw)) / 100; // -1 (left heavy) to +1 (right heavy)
+  }
+
+  /**
+   * Weighted lane picker respecting config.handBias (-100% left .. +100% right).
+   */
+  private pickBiasedLane(candidates: readonly number[]): number {
+    if (candidates.length === 1) return candidates[0];
+    const bias = this.getHandBias();
+    if (Math.abs(bias) < 0.01) return this.rng.pick(candidates);
+
+    const leftC = candidates.filter((l) => this.hands.left.includes(l));
+    const rightC = candidates.filter((l) => this.hands.right.includes(l));
+    if (leftC.length === 0) return this.rng.pick(rightC);
+    if (rightC.length === 0) return this.rng.pick(leftC);
+
+    // Map bias in [-1, +1] to right-hand probability in [0.12, 0.88]
+    const rightProb = 0.5 + bias * 0.38;
+    return this.rng.chance(rightProb) ? this.rng.pick(rightC) : this.rng.pick(leftC);
   }
 
   private isLaneEligible(lane: number, timeMs: number): boolean {
@@ -223,34 +246,39 @@ export class PatternStreamGenerator {
 
     if (this.activePattern === 'stairs') {
       const variants: Array<'asc' | 'desc' | 'zigzag' | 'split'> =
-        this.laneCount === 6
-          ? ['asc', 'desc', 'zigzag', 'split']
-          : ['asc', 'desc', 'zigzag'];
+        this.laneCount === 6 ? ['asc', 'desc', 'zigzag', 'split'] : ['asc', 'desc', 'zigzag'];
       this.stairVariant = this.rng.pick(variants);
       this.stairCursor = this.stairVariant === 'desc' ? this.laneCount - 1 : 0;
       this.stairDir = this.stairVariant === 'desc' ? -1 : 1;
     } else if (this.activePattern === 'trills') {
       const style = this.rng.int(0, 2);
       if (style === 0) {
-        // Single-hand trill
-        const hand = this.rng.chance(0.5) ? this.hands.left : this.hands.right;
+        const hand =
+          this.getHandBias() < -0.2
+            ? this.hands.left
+            : this.getHandBias() > 0.2
+            ? this.hands.right
+            : this.rng.chance(0.5)
+            ? this.hands.left
+            : this.hands.right;
         const a = this.rng.pick(hand);
         const others = hand.filter((l) => l !== a);
-        const b = this.rng.pick(others);
-        this.trillLanes = [a, b];
+        this.trillLanes = [a, this.rng.pick(others)];
       } else if (style === 1) {
-        // Two-hand alternating trill
         this.trillLanes = [this.rng.pick(this.hands.left), this.rng.pick(this.hands.right)];
       } else {
-        // Split / outer-inner trill
         const pairIdx = this.rng.int(0, Math.floor(this.laneCount / 2) - 1);
         this.trillLanes = [pairIdx, this.laneCount - 1 - pairIdx];
       }
       this.trillPhase = 0;
     } else if (this.activePattern === 'jacks') {
-      this.jackLane = this.rng.int(0, this.laneCount - 1);
+      const allLanes = Array.from({ length: this.laneCount }, (_, i) => i);
+      this.jackLane = this.pickBiasedLane(allLanes);
       this.jackRepeatsLeft = this.rng.int(2, 4);
       this.jackChordMode = this.rng.chance(0.35);
+    } else if (this.activePattern === 'minijacks') {
+      this.minijackLane = -1;
+      this.minijackLeft = 0;
     }
   }
 
@@ -303,7 +331,6 @@ export class PatternStreamGenerator {
     const maxB = Math.max(minB, this.config.maxHoldBeats);
     const chosenBeats = minB + this.rng.next() * (maxB - minB);
     const rawLen = chosenBeats * beatMs;
-    // Snap hold length to subdivision steps, minimum 1 step and >= 80ms
     const minLen = Math.max(stepMs, 80);
     const snappedLen = Math.max(minLen, Math.round(rawLen / stepMs) * stepMs);
     const endTimeMs = startTimeMs + snappedLen;
@@ -318,9 +345,6 @@ export class PatternStreamGenerator {
     return endTimeMs;
   }
 
-  /**
-   * Generates a chunk of notes spanning [startTimeMs, startTimeMs + measures * 4 * (60000/bpm)).
-   */
   public generateBlock(params: {
     startTimeMs: number;
     measures: number;
@@ -359,7 +383,7 @@ export class PatternStreamGenerator {
         if (activeHolds < desiredHolds && this.rng.chance(holdProb)) {
           const candidates = this.getEligibleLanes(timeMs, usedThisStep);
           if (candidates.length > 0) {
-            const lane = this.rng.pick(candidates);
+            const lane = this.pickBiasedLane(candidates);
             const endTimeMs = this.computeHoldEndTimeMs(timeMs, bpm, stepMs, maxHoldEndMs);
             if (endTimeMs !== null) {
               notes.push(this.emitNote(lane, timeMs, beatIndex, endTimeMs, mirror));
@@ -368,17 +392,41 @@ export class PatternStreamGenerator {
           }
         }
 
-        // Fill 1 free lane with tap (mini-stairs / trills across remaining lanes)
         const freeLanes = this.getEligibleLanes(timeMs, usedThisStep);
         if (freeLanes.length > 0 && (step % 2 === 0 || this.rng.chance(0.75))) {
-          const preferred = freeLanes.find((l) => l !== this.lastLaneUsed) ?? freeLanes[0];
-          notes.push(this.emitNote(preferred, timeMs, beatIndex, null, mirror));
-          usedThisStep.add(preferred);
+          const nonRepeat = freeLanes.filter((l) => l !== this.lastLaneUsed);
+          const chosen =
+            nonRepeat.length > 0 ? this.pickBiasedLane(nonRepeat) : this.pickBiasedLane(freeLanes);
+          notes.push(this.emitNote(chosen, timeMs, beatIndex, null, mirror));
+          usedThisStep.add(chosen);
         }
         continue;
       }
 
-      // Compute desired lanes for the active pattern
+      // Inverse LN: high-density sustained LNs with short release gaps
+      if (this.activePattern === 'inverse_ln') {
+        const eligible = this.getEligibleLanes(timeMs, usedThisStep);
+        if (eligible.length === 0) continue;
+        const targetCount = this.rng.chance(0.4) && eligible.length >= 2 ? 2 : 1;
+        const gapBuffer = Math.max(this.config.minReleaseGapMs, 80);
+        for (let k = 0; k < targetCount; k++) {
+          const pool = this.getEligibleLanes(timeMs, usedThisStep);
+          if (pool.length === 0) break;
+          const lane = this.pickBiasedLane(pool);
+          const desiredBeats = this.rng.pick([0.5, 0.75, 1.0, 1.5]);
+          const endRaw = timeMs + Math.max(85, desiredBeats * beatMs - gapBuffer);
+          const endTimeMs =
+            endRaw >= maxHoldEndMs - EPS
+              ? maxHoldEndMs - 1 - timeMs >= 80
+                ? maxHoldEndMs - 1
+                : null
+              : endRaw;
+          notes.push(this.emitNote(lane, timeMs, beatIndex, endTimeMs, mirror));
+          usedThisStep.add(lane);
+        }
+        continue;
+      }
+
       let targetLanes: number[] = [];
 
       if (this.activePattern === 'stairs') {
@@ -404,38 +452,57 @@ export class PatternStreamGenerator {
           this.stairCursor++;
         }
       } else if (this.activePattern === 'chords') {
-        // Place chords primarily on stronger subdivisions (every 2 steps for 1/16, every step for 1/4 or 1/8)
         const chordStride = this.config.subdivision >= 12 ? 2 : 1;
-        if (step % chordStride !== 0) {
-          continue;
-        }
-        const maxChordSize = this.laneCount === 6 ? 4 : 4;
+        if (step % chordStride !== 0) continue;
         const sizeRoll = this.rng.next();
-        let chordSize = 2; // Jump
-        if (sizeRoll > 0.85) chordSize = Math.min(4, maxChordSize); // Quad
-        else if (sizeRoll > 0.52) chordSize = 3; // Hand
+        let chordSize = 2;
+        if (sizeRoll > 0.85) chordSize = 4;
+        else if (sizeRoll > 0.52) chordSize = 3;
 
         if (this.laneCount === 6 && chordSize >= 2) {
-          // Balanced chords across left & right hands
           const leftPick = this.rng.shuffle([...this.hands.left]);
           const rightPick = this.rng.shuffle([...this.hands.right]);
-          const leftCount = Math.ceil(chordSize / 2);
-          const rightCount = Math.floor(chordSize / 2);
+          const leftCount =
+            this.getHandBias() < -0.25
+              ? Math.min(3, Math.ceil(chordSize / 2) + 1)
+              : this.getHandBias() > 0.25
+              ? Math.max(0, Math.floor(chordSize / 2) - 1)
+              : Math.ceil(chordSize / 2);
+          const rightCount = Math.max(0, chordSize - leftCount);
           targetLanes = [...leftPick.slice(0, leftCount), ...rightPick.slice(0, rightCount)];
         } else {
-          const pool = this.rng.shuffle(Array.from({ length: this.laneCount }, (_, i) => i));
-          targetLanes = pool.slice(0, chordSize);
+          const pool = Array.from({ length: this.laneCount }, (_, i) => i);
+          while (targetLanes.length < chordSize && pool.length > 0) {
+            const pick = this.pickBiasedLane(pool);
+            targetLanes.push(pick);
+            pool.splice(pool.indexOf(pick), 1);
+          }
+        }
+      } else if (this.activePattern === 'chordjacks') {
+        const stride = this.config.subdivision >= 12 ? 2 : 1;
+        if (step % stride !== 0) continue;
+        const density = Math.max(0.2, this.config.chordDensity || 0.35);
+        const chordSize = this.rng.chance(density) ? 3 : 2;
+        const pool = Array.from({ length: this.laneCount }, (_, i) => i);
+        // Often repeat at least 1 lane from the previous chord to create chordjacks
+        if (this.lastLaneUsed >= 0 && this.rng.chance(0.7)) {
+          targetLanes.push(this.lastLaneUsed);
+          pool.splice(pool.indexOf(this.lastLaneUsed), 1);
+        }
+        while (targetLanes.length < chordSize && pool.length > 0) {
+          const pick = this.pickBiasedLane(pool);
+          targetLanes.push(pick);
+          pool.splice(pool.indexOf(pick), 1);
         }
       } else if (this.activePattern === 'trills') {
-        const lane = this.trillLanes[this.trillPhase % 2];
-        targetLanes = [lane];
+        targetLanes = [this.trillLanes[this.trillPhase % 2]];
         this.trillPhase++;
       } else if (this.activePattern === 'jacks') {
         if (this.jackRepeatsLeft <= 0) {
           const candidates = Array.from({ length: this.laneCount }, (_, i) => i).filter(
             (l) => l !== this.jackLane
           );
-          this.jackLane = this.rng.pick(candidates);
+          this.jackLane = this.pickBiasedLane(candidates);
           this.jackRepeatsLeft = this.rng.int(2, 4);
           this.jackChordMode = this.rng.chance(0.35);
         }
@@ -444,34 +511,71 @@ export class PatternStreamGenerator {
           const otherPool = Array.from({ length: this.laneCount }, (_, i) => i).filter(
             (l) => l !== this.jackLane
           );
-          targetLanes.push(this.rng.pick(otherPool));
+          targetLanes.push(this.pickBiasedLane(otherPool));
         }
         this.jackRepeatsLeft--;
-      } else {
-        // streams / jumpstreams
+      } else if (this.activePattern === 'minijacks') {
+        if (this.minijackLeft > 0 && this.minijackLane >= 0) {
+          targetLanes = [this.minijackLane];
+          this.minijackLeft--;
+        } else {
+          const candidates = Array.from({ length: this.laneCount }, (_, i) => i).filter(
+            (l) => l !== this.lastLaneUsed
+          );
+          const lane = this.pickBiasedLane(candidates);
+          targetLanes = [lane];
+          if (this.rng.chance(0.45)) {
+            this.minijackLane = lane;
+            this.minijackLeft = this.rng.int(1, 2); // 2-3 note burst total
+          }
+        }
+      } else if (this.activePattern === 'jumpstreams') {
         const candidates = Array.from({ length: this.laneCount }, (_, i) => i).filter(
           (l) => l !== this.lastLaneUsed
         );
-        const primary = this.rng.pick(candidates);
+        const primary = this.pickBiasedLane(candidates);
+        targetLanes = [primary];
+        const isBeat = step % Math.max(1, Math.round(stepsPerBeat)) === 0;
+        const isHalfBeat = step % Math.max(1, Math.round(stepsPerBeat / 2)) === 0;
+        if (isBeat || (isHalfBeat && this.rng.chance(0.45))) {
+          const extraPool = candidates.filter((l) => l !== primary);
+          if (extraPool.length > 0) targetLanes.push(this.pickBiasedLane(extraPool));
+        }
+      } else if (this.activePattern === 'handstreams') {
+        const candidates = Array.from({ length: this.laneCount }, (_, i) => i).filter(
+          (l) => l !== this.lastLaneUsed
+        );
+        const primary = this.pickBiasedLane(candidates);
+        targetLanes = [primary];
+        const isBeat = step % Math.max(1, Math.round(stepsPerBeat)) === 0;
+        const isHalfBeat = step % Math.max(1, Math.round(stepsPerBeat / 2)) === 0;
+        const extraCount = isBeat ? 2 : isHalfBeat && this.rng.chance(0.55) ? 1 : 0;
+        const pool = candidates.filter((l) => l !== primary);
+        for (let k = 0; k < extraCount && pool.length > 0; k++) {
+          const pick = this.pickBiasedLane(pool);
+          targetLanes.push(pick);
+          pool.splice(pool.indexOf(pick), 1);
+        }
+      } else {
+        // streams
+        const candidates = Array.from({ length: this.laneCount }, (_, i) => i).filter(
+          (l) => l !== this.lastLaneUsed
+        );
+        const primary = this.pickBiasedLane(candidates);
         targetLanes = [primary];
 
         if (this.config.chordDensity > 0 && this.rng.chance(this.config.chordDensity)) {
           const extraPool = candidates.filter((l) => l !== primary);
           if (extraPool.length > 0) {
-            targetLanes.push(this.rng.pick(extraPool));
-            if (
-              this.laneCount === 6 &&
-              this.config.chordDensity > 0.45 &&
-              this.rng.chance(0.3)
-            ) {
+            targetLanes.push(this.pickBiasedLane(extraPool));
+            if (this.laneCount === 6 && this.config.chordDensity > 0.45 && this.rng.chance(0.3)) {
               const thirdPool = extraPool.filter((l) => !targetLanes.includes(l));
-              if (thirdPool.length > 0) targetLanes.push(this.rng.pick(thirdPool));
+              if (thirdPool.length > 0) targetLanes.push(this.pickBiasedLane(thirdPool));
             }
           }
         }
       }
 
-      // Deduplicate & reroute any blocked lanes cleanly
       for (const preferred of targetLanes) {
         const lane = this.rerouteLane(preferred, timeMs, usedThisStep);
         if (lane === null) continue;
