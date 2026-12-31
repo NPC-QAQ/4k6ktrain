@@ -1,0 +1,419 @@
+import { X, RotateCcw, FlipHorizontal, TrendingUp, AlertTriangle } from 'lucide-react';
+import {
+  formatKeyCode,
+  getPatternLabel,
+  type DrillResult,
+  type Grade,
+  type KeybindsConfig,
+} from '../types/index.ts';
+import { JUDGEMENT_COLORS, JUDGEMENT_LABELS, TIMING_WINDOWS } from '../engine/judgement.ts';
+import { buildHitErrorHistogram } from '../engine/analytics.ts';
+
+interface ResultsModalProps {
+  result: DrillResult | null;
+  keybinds: KeybindsConfig;
+  onRetrySameSeed: () => void;
+  onMirrorRetry: () => void;
+  onPlusFiveBpm: () => void;
+  onClose: () => void;
+}
+
+const GRADE_STYLES: Record<Grade, string> = {
+  SS: 'text-cyan-200 border-cyan-400/60 bg-cyan-500/15 shadow-cyan-500/20',
+  S: 'text-amber-300 border-amber-400/60 bg-amber-500/15 shadow-amber-500/20',
+  A: 'text-emerald-300 border-emerald-400/60 bg-emerald-500/15 shadow-emerald-500/20',
+  B: 'text-sky-300 border-sky-400/60 bg-sky-500/15 shadow-sky-500/20',
+  C: 'text-fuchsia-300 border-fuchsia-400/60 bg-fuchsia-500/15 shadow-fuchsia-500/20',
+  D: 'text-rose-300 border-rose-400/60 bg-rose-500/15 shadow-rose-500/20',
+};
+
+export function ResultsModal({
+  result,
+  keybinds,
+  onRetrySameSeed,
+  onMirrorRetry,
+  onPlusFiveBpm,
+  onClose,
+}: ResultsModalProps) {
+  if (!result) return null;
+
+  const maxWindowMs = TIMING_WINDOWS.standard.bad;
+  const bins = buildHitErrorHistogram(result.hitLog, maxWindowMs, 26);
+  const maxBinCount = Math.max(1, ...bins.map((b) => b.count));
+
+  // Scatter plot dimensions
+  const scatterW = 460;
+  const scatterH = 128;
+  const maxTimeMs = Math.max(
+    result.durationMs,
+    ...result.hitLog.map((h) => h.targetTimeMs),
+    1000
+  );
+
+  // Weakest lane highlight (only if there is at least one inaccuracy)
+  const weakestLane = result.laneStats.reduce(
+    (worst, cur) => (cur.total > 0 && cur.accuracy < worst.accuracy ? cur : worst),
+    result.laneStats[0]
+  );
+  const showWeakestBadge =
+    weakestLane && weakestLane.total > 0 && weakestLane.accuracy < 99.5;
+
+  const bindings = keybinds[result.keyMode];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Drill Results"
+    >
+      <div className="w-full max-w-4xl rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden my-auto">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                {result.keyMode}
+              </span>
+              <h2 className="text-lg font-bold text-white tracking-tight">
+                {getPatternLabel(result.patternType)}
+              </h2>
+              {result.mirror && (
+                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  MIRROR
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400 font-mono mt-0.5">
+              {result.trainingMode === 'ramp'
+                ? `Ramp · Peak ${result.peakBpmReached} BPM${
+                    result.rampStoppedReason === 'accuracy_dip'
+                      ? ' (Speed Ceiling Reached)'
+                      : result.rampStoppedReason === 'max_bpm_reached'
+                      ? ' (Max BPM Cleared)'
+                      : ''
+                  }`
+                : `${result.bpm} BPM · 1/${result.subdivision}`}{' '}
+              · LN {Math.round(result.holdRatio * 100)}% · Seed: {result.seed}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            aria-label="Close results"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+          {/* Top Metrics Row */}
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+            <div
+              className={`col-span-2 sm:col-span-1 rounded-xl border p-3 flex flex-col items-center justify-center shadow-lg ${GRADE_STYLES[result.grade]}`}
+            >
+              <div className="text-[10px] uppercase tracking-widest opacity-80">Grade</div>
+              <div className="text-3xl font-black tracking-tight">{result.grade}</div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">Accuracy</div>
+              <div className="text-xl font-mono font-bold text-white tabular-nums">
+                {result.accuracy.toFixed(2)}%
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">Max Combo</div>
+              <div className="text-xl font-mono font-bold text-cyan-300 tabular-nums">
+                {result.maxCombo}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">Unstable Rate</div>
+              <div className="text-xl font-mono font-bold text-amber-300 tabular-nums">
+                {result.unstableRate.toFixed(1)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">Mean Offset</div>
+              <div
+                className={`text-xl font-mono font-bold tabular-nums ${
+                  result.meanOffsetMs < -1
+                    ? 'text-cyan-400'
+                    : result.meanOffsetMs > 1
+                    ? 'text-orange-400'
+                    : 'text-emerald-400'
+                }`}
+              >
+                {result.meanOffsetMs > 0 ? '+' : ''}
+                {result.meanOffsetMs.toFixed(1)} ms
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">NPS (Avg/Pk)</div>
+              <div className="text-xl font-mono font-bold text-slate-200 tabular-nums">
+                {result.avgNps.toFixed(1)}/{result.peakNps}
+              </div>
+            </div>
+          </div>
+
+          {/* Judgement Counts */}
+          <div className="grid grid-cols-6 gap-2">
+            {(['marvelous', 'perfect', 'great', 'good', 'bad', 'miss'] as const).map((j) => (
+              <div
+                key={j}
+                className="rounded-lg bg-slate-950/60 border border-slate-800/80 px-2.5 py-2 text-center"
+              >
+                <div
+                  className="text-[10px] font-bold tracking-wider"
+                  style={{ color: JUDGEMENT_COLORS[j] }}
+                >
+                  {JUDGEMENT_LABELS[j]}
+                </div>
+                <div className="text-lg font-mono font-semibold text-white tabular-nums">
+                  {result.judgements[j]}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Charts: Scatter & Histogram */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Hit Error Scatter */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Hit Error Scatter
+                </h3>
+                <span className="text-[10px] font-mono text-slate-500">
+                  <span className="text-cyan-400">Early (-)</span> ·{' '}
+                  <span className="text-orange-400">Late (+)</span>
+                </span>
+              </div>
+              <svg viewBox={`0 0 ${scatterW} ${scatterH}`} className="w-full h-32">
+                {/* Marvelous band */}
+                <rect
+                  x={0}
+                  y={scatterH / 2 - (TIMING_WINDOWS.standard.marvelous / maxWindowMs) * (scatterH / 2)}
+                  width={scatterW}
+                  height={(TIMING_WINDOWS.standard.marvelous / maxWindowMs) * scatterH}
+                  fill="rgba(224,242,254,0.08)"
+                />
+                {/* Center 0ms line */}
+                <line
+                  x1={0}
+                  y1={scatterH / 2}
+                  x2={scatterW}
+                  y2={scatterH / 2}
+                  stroke="rgba(148,163,184,0.45)"
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                />
+                {result.hitLog.map((h, i) => {
+                  const cx = (h.targetTimeMs / maxTimeMs) * (scatterW - 12) + 6;
+                  if (h.errorMs === null) {
+                    return (
+                      <line
+                        key={i}
+                        x1={cx}
+                        y1={6}
+                        x2={cx}
+                        y2={scatterH - 6}
+                        stroke="rgba(244,63,94,0.35)"
+                        strokeWidth={1}
+                      />
+                    );
+                  }
+                  const clamped = Math.max(-maxWindowMs, Math.min(maxWindowMs, h.errorMs));
+                  const cy = scatterH / 2 - (clamped / maxWindowMs) * (scatterH / 2 - 8);
+                  return (
+                    <circle
+                      key={i}
+                      cx={cx}
+                      cy={cy}
+                      r={2.4}
+                      fill={clamped < 0 ? '#22d3ee' : '#fb923c'}
+                      opacity={0.85}
+                    />
+                  );
+                })}
+              </svg>
+            </div>
+
+            {/* Timing Histogram */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Timing Distribution Histogram
+                </h3>
+                <span className="text-[10px] font-mono text-slate-500">
+                  ±{maxWindowMs} ms
+                </span>
+              </div>
+              <svg viewBox="0 0 260 128" className="w-full h-32">
+                <line
+                  x1={130}
+                  y1={4}
+                  x2={130}
+                  y2={116}
+                  stroke="rgba(248,250,252,0.45)"
+                  strokeWidth={1}
+                />
+                {bins.map((bin, idx) => {
+                  const barH = (bin.count / maxBinCount) * 102;
+                  const x = idx * 10 + 1;
+                  const y = 114 - barH;
+                  const color = bin.centerMs < 0 ? '#22d3ee' : '#fb923c';
+                  return (
+                    <rect
+                      key={idx}
+                      x={x}
+                      y={y}
+                      width={8}
+                      height={Math.max(0, barH)}
+                      rx={1.5}
+                      fill={color}
+                      opacity={0.82}
+                    />
+                  );
+                })}
+                <text x={4} y={126} fontSize={9} fill="#64748b" fontFamily="monospace">
+                  -{maxWindowMs}
+                </text>
+                <text x={125} y={126} fontSize={9} fill="#cbd5e1" fontFamily="monospace">
+                  0
+                </text>
+                <text x={232} y={126} fontSize={9} fill="#64748b" fontFamily="monospace">
+                  +{maxWindowMs}
+                </text>
+              </svg>
+            </div>
+          </div>
+
+          {/* Per-Lane / Per-Finger Breakdown */}
+          <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Per-Lane / Per-Finger Breakdown
+              </h3>
+              {showWeakestBadge && (
+                <span className="flex items-center gap-1 text-[11px] text-amber-300 font-medium">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Weakest: Lane {weakestLane.lane + 1} ({formatKeyCode(bindings[weakestLane.lane])})
+                </span>
+              )}
+            </div>
+            <div className="space-y-2.5">
+              {result.laneStats.map((ls) => {
+                const isWeakest = showWeakestBadge && ls.lane === weakestLane.lane;
+                const biasPct = Math.max(-50, Math.min(50, (ls.meanOffsetMs / 100) * 50));
+                return (
+                  <div
+                    key={ls.lane}
+                    className={`grid grid-cols-12 items-center gap-3 px-3 py-2 rounded-lg border text-xs ${
+                      isWeakest
+                        ? 'bg-amber-500/10 border-amber-500/40'
+                        : 'bg-slate-900/60 border-slate-800/80'
+                    }`}
+                  >
+                    <div className="col-span-2 flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-md bg-slate-800 border border-slate-700 font-mono font-bold text-slate-100 flex items-center justify-center">
+                        {formatKeyCode(bindings[ls.lane])}
+                      </span>
+                      <span className="text-slate-400">L{ls.lane + 1}</span>
+                    </div>
+                    <div className="col-span-4">
+                      <div className="flex justify-between mb-1 font-mono tabular-nums">
+                        <span className="text-slate-200 font-semibold">
+                          {ls.total > 0 ? `${ls.accuracy.toFixed(1)}%` : '—'}
+                        </span>
+                        <span className="text-slate-500">{ls.total} hits</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            ls.accuracy >= 95
+                              ? 'bg-emerald-400'
+                              : ls.accuracy >= 85
+                              ? 'bg-amber-400'
+                              : 'bg-rose-400'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, ls.accuracy))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="col-span-2 text-center font-mono tabular-nums">
+                      <span className={ls.misses > 0 ? 'text-rose-400 font-semibold' : 'text-slate-500'}>
+                        {ls.misses} M
+                      </span>
+                      <span className="text-slate-700 mx-1">/</span>
+                      <span className={ls.lnDrops > 0 ? 'text-amber-400 font-semibold' : 'text-slate-500'}>
+                        {ls.lnDrops} D
+                      </span>
+                    </div>
+                    <div className="col-span-4 flex items-center gap-2">
+                      <div className="relative flex-1 h-2 rounded bg-slate-800 overflow-hidden">
+                        <div className="absolute top-0 bottom-0 left-1/2 w-px bg-slate-500" />
+                        <div
+                          className={`absolute top-0 bottom-0 ${
+                            ls.meanOffsetMs < 0 ? 'bg-cyan-400' : 'bg-orange-400'
+                          }`}
+                          style={{
+                            left: biasPct < 0 ? `${50 + biasPct}%` : '50%',
+                            width: `${Math.abs(biasPct)}%`,
+                          }}
+                        />
+                      </div>
+                      <span
+                        className={`w-16 text-right font-mono tabular-nums ${
+                          ls.meanOffsetMs < -1
+                            ? 'text-cyan-400'
+                            : ls.meanOffsetMs > 1
+                            ? 'text-orange-400'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {ls.total > 0
+                          ? `${ls.meanOffsetMs > 0 ? '+' : ''}${ls.meanOffsetMs.toFixed(1)}ms`
+                          : '—'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-6 py-4 border-t border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={onRetrySameSeed}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition-colors"
+          >
+            <RotateCcw className="w-4 h-4" />
+            Retry Same Seed
+          </button>
+          <button
+            type="button"
+            onClick={onMirrorRetry}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 transition-colors"
+          >
+            <FlipHorizontal className="w-4 h-4" />
+            Mirror &amp; Retry
+          </button>
+          <button
+            type="button"
+            onClick={onPlusFiveBpm}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold bg-cyan-500 hover:bg-cyan-400 text-slate-950 transition-colors"
+          >
+            <TrendingUp className="w-4 h-4" />
+            +5 BPM Next Run
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

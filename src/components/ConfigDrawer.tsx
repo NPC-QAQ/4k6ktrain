@@ -1,0 +1,470 @@
+import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  getPatternLabel,
+  type BasePatternType,
+  type DrillConfig,
+  type PatternType,
+  type Subdivision,
+  type TrainingMode,
+} from '../types/index.ts';
+import { generateRandomSeedString } from '../engine/prng.ts';
+
+interface ConfigDrawerProps {
+  config: DrillConfig;
+  isOpen: boolean;
+  isPlaying: boolean;
+  onToggleOpen: () => void;
+  onChange: (updater: (prev: DrillConfig) => DrillConfig) => void;
+}
+
+const PATTERN_OPTIONS: PatternType[] = [
+  'streams',
+  'stairs',
+  'chords',
+  'trills',
+  'jacks',
+  'ln_hybrids',
+  'weighted_mix',
+];
+
+const BASE_PATTERN_KEYS: BasePatternType[] = [
+  'stairs',
+  'chords',
+  'trills',
+  'jacks',
+  'streams',
+  'ln_hybrids',
+];
+
+export function ConfigDrawer({
+  config,
+  isOpen,
+  isPlaying,
+  onToggleOpen,
+  onChange,
+}: ConfigDrawerProps) {
+  const collapsed = !isOpen || isPlaying;
+
+  return (
+    <aside
+      className={`relative shrink-0 border-r border-slate-800 bg-slate-900/95 transition-all duration-200 flex flex-col ${
+        collapsed ? 'w-0 border-r-0' : 'w-72'
+      }`}
+    >
+      {/* Toggle tab */}
+      <button
+        type="button"
+        onClick={onToggleOpen}
+        className={`absolute -right-7 top-3 z-20 w-7 h-10 rounded-r-lg border border-l-0 border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 flex items-center justify-center transition-opacity ${
+          isPlaying ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+        }`}
+        aria-label={collapsed ? 'Open drill config sidebar' : 'Collapse drill config sidebar'}
+        title={collapsed ? 'Show Drill Config' : 'Hide Drill Config'}
+      >
+        {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+      </button>
+
+      <div
+        className={`flex-1 overflow-y-auto overflow-x-hidden p-4 space-y-4 ${
+          collapsed ? 'hidden' : 'block'
+        }`}
+      >
+        {/* Training Mode */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Training Mode
+          </label>
+          <div className="grid grid-cols-3 gap-1">
+            {([
+              ['timed', 'Timed'],
+              ['ramp', 'Ramp'],
+              ['endless', 'Endless'],
+            ] as Array<[TrainingMode, string]>).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => onChange((c) => ({ ...c, trainingMode: mode }))}
+                className={`py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                  config.trainingMode === mode
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Keymode */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Keymode
+          </label>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(['4K', '6K'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => onChange((c) => ({ ...c, keyMode: m }))}
+                className={`py-1.5 rounded-md text-xs font-bold transition-colors ${
+                  config.keyMode === m
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                    : 'bg-slate-800/80 text-slate-400 border border-slate-700/60 hover:text-slate-200'
+                }`}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Pattern Type */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Pattern Type
+          </label>
+          <select
+            value={config.patternType}
+            onChange={(e) =>
+              onChange((c) => ({ ...c, patternType: e.target.value as PatternType }))
+            }
+            className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs font-medium text-slate-100 focus:outline-none focus:border-cyan-500"
+          >
+            {PATTERN_OPTIONS.map((p) => (
+              <option key={p} value={p}>
+                {getPatternLabel(p)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Weighted Mix sliders */}
+        {config.patternType === 'weighted_mix' && (
+          <div className="rounded-lg bg-slate-950/70 border border-slate-800 p-2.5 space-y-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-400">
+              Mix Weights
+            </div>
+            {BASE_PATTERN_KEYS.map((key) => (
+              <div key={key} className="space-y-0.5">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-300 capitalize">{key.replace('_', ' ')}</span>
+                  <span className="font-mono text-slate-400">{config.patternWeights[key]}</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={50}
+                  step={5}
+                  value={config.patternWeights[key]}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      patternWeights: {
+                        ...c.patternWeights,
+                        [key]: Number(e.target.value),
+                      },
+                    }))
+                  }
+                  className="w-full h-1.5"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* BPM & Subdivision */}
+        {config.trainingMode !== 'ramp' ? (
+          <div className="space-y-2">
+            <div className="flex justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-slate-400">BPM</span>
+              <span className="font-mono font-bold text-cyan-300 tabular-nums">{config.bpm}</span>
+            </div>
+            <input
+              type="range"
+              min={60}
+              max={260}
+              step={1}
+              value={config.bpm}
+              onChange={(e) => onChange((c) => ({ ...c, bpm: Number(e.target.value) }))}
+              className="w-full"
+            />
+          </div>
+        ) : (
+          <div className="rounded-lg bg-slate-950/70 border border-cyan-900/50 p-3 space-y-2.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+              Progressive Ramp
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Start BPM</span>
+                <input
+                  type="number"
+                  min={60}
+                  max={240}
+                  value={config.rampStartBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, rampStartBpm: Math.max(60, Math.min(240, Number(e.target.value) || 100)) }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Max BPM</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={260}
+                  value={config.rampMaxBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, rampMaxBpm: Math.max(80, Math.min(260, Number(e.target.value) || 200)) }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">+Step BPM</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={25}
+                  value={config.rampStepBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, rampStepBpm: Math.max(1, Math.min(25, Number(e.target.value) || 5)) }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Min Acc %</span>
+                <input
+                  type="number"
+                  min={70}
+                  max={99}
+                  value={config.rampMinAccuracy}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, rampMinAccuracy: Math.max(70, Math.min(99, Number(e.target.value) || 95)) }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+            <label className="flex items-center justify-between text-[11px] text-slate-300">
+              <span>Measures per step</span>
+              <input
+                type="number"
+                min={2}
+                max={16}
+                value={config.rampMeasuresPerStep}
+                onChange={(e) =>
+                  onChange((c) => ({ ...c, rampMeasuresPerStep: Math.max(2, Math.min(16, Number(e.target.value) || 4)) }))
+                }
+                className="w-14 rounded bg-slate-900 border border-slate-700 px-2 py-0.5 font-mono text-slate-100"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* Subdivision */}
+        <div className="space-y-1.5">
+          <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Subdivision
+          </label>
+          <div className="grid grid-cols-4 gap-1">
+            {([4, 8, 12, 16] as Subdivision[]).map((sub) => (
+              <button
+                key={sub}
+                type="button"
+                onClick={() => onChange((c) => ({ ...c, subdivision: sub }))}
+                className={`py-1 rounded text-xs font-mono font-semibold transition-colors ${
+                  config.subdivision === sub
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                1/{sub}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Drill Length (Timed only) */}
+        {config.trainingMode === 'timed' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Drill Length
+              </label>
+              <div className="flex gap-1 text-[10px]">
+                {(['measures', 'seconds'] as const).map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    onClick={() => onChange((c) => ({ ...c, lengthUnit: unit }))}
+                    className={`px-1.5 py-0.5 rounded capitalize ${
+                      config.lengthUnit === unit
+                        ? 'bg-slate-700 text-cyan-300'
+                        : 'text-slate-500 hover:text-slate-300'
+                    }`}
+                  >
+                    {unit}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {config.lengthUnit === 'measures' ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={2}
+                  max={64}
+                  step={2}
+                  value={config.lengthMeasures}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, lengthMeasures: Number(e.target.value) }))
+                  }
+                  className="flex-1"
+                />
+                <span className="w-10 text-right font-mono text-xs text-slate-200 tabular-nums">
+                  {config.lengthMeasures}m
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={10}
+                  max={180}
+                  step={5}
+                  value={config.lengthSeconds}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, lengthSeconds: Number(e.target.value) }))
+                  }
+                  className="flex-1"
+                />
+                <span className="w-10 text-right font-mono text-xs text-slate-200 tabular-nums">
+                  {config.lengthSeconds}s
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Hold Note (LN) Ratio */}
+        <div className="space-y-1.5">
+          <div className="flex justify-between text-[11px]">
+            <span className="font-semibold uppercase tracking-wider text-slate-400">
+              Hold Note (LN) %
+            </span>
+            <span className="font-mono text-cyan-300 tabular-nums">
+              {Math.round(config.holdRatio * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={0.8}
+            step={0.05}
+            value={config.holdRatio}
+            onChange={(e) => onChange((c) => ({ ...c, holdRatio: Number(e.target.value) }))}
+            className="w-full"
+          />
+          {config.holdRatio > 0 && (
+            <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+              <label className="space-y-0.5">
+                <span className="text-slate-500">Min Beats</span>
+                <input
+                  type="number"
+                  min={0.25}
+                  max={4}
+                  step={0.25}
+                  value={config.minHoldBeats}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, minHoldBeats: Math.max(0.25, Math.min(4, Number(e.target.value) || 0.5)) }))
+                  }
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 font-mono text-slate-200"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-slate-500">Max Beats</span>
+                <input
+                  type="number"
+                  min={0.25}
+                  max={4}
+                  step={0.25}
+                  value={config.maxHoldBeats}
+                  onChange={(e) =>
+                    onChange((c) => ({ ...c, maxHoldBeats: Math.max(0.25, Math.min(4, Number(e.target.value) || 1.5)) }))
+                  }
+                  className="w-full rounded bg-slate-950 border border-slate-700 px-2 py-1 font-mono text-slate-200"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Chord Density (Streams) */}
+        {config.patternType === 'streams' && (
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-slate-400">
+                Chord Density
+              </span>
+              <span className="font-mono text-slate-300 tabular-nums">
+                {Math.round(config.chordDensity * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={0.8}
+              step={0.05}
+              value={config.chordDensity}
+              onChange={(e) => onChange((c) => ({ ...c, chordDensity: Number(e.target.value) }))}
+              className="w-full"
+            />
+          </div>
+        )}
+
+        {/* Mirror & Seed */}
+        <div className="space-y-2 pt-2 border-t border-slate-800">
+          <button
+            type="button"
+            onClick={() => onChange((c) => ({ ...c, mirror: !c.mirror }))}
+            className={`w-full flex items-center justify-center gap-2 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+              config.mirror
+                ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FlipHorizontal className="w-3.5 h-3.5" />
+            Mirror Mode: {config.mirror ? 'ON' : 'OFF'}
+          </button>
+
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              RNG Seed
+            </label>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={config.seed}
+                onChange={(e) => onChange((c) => ({ ...c, seed: e.target.value }))}
+                className="flex-1 min-w-0 rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                type="button"
+                onClick={() => onChange((c) => ({ ...c, seed: generateRandomSeedString() }))}
+                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300"
+                title="Randomize seed"
+                aria-label="Randomize seed"
+              >
+                <Shuffle className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}
