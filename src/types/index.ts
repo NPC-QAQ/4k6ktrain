@@ -12,6 +12,7 @@ export type PatternType =
   | 'minijacks'
   | 'ln_hybrids'
   | 'inverse_ln'
+  | 'polyrhythms'
   | 'weighted_mix';
 
 export type BasePatternType = Exclude<PatternType, 'weighted_mix'>;
@@ -69,11 +70,24 @@ export type ScrollDirection = 'downscroll' | 'upscroll';
 
 export type LaneCoverMode = 'hidden' | 'sudden';
 
-export type TrainingMode = 'timed' | 'ramp' | 'endless';
+export type TrainingMode = 'timed' | 'ramp' | 'endless' | 'adaptive';
 
 export type DrillLengthUnit = 'seconds' | 'measures';
 
 export type FailCondition = 'none' | 'hp_bar' | 'accuracy_floor' | 'sudden_death';
+
+export type ReadingMod = 'none' | 'fade_in' | 'fade_out';
+
+export type ScrollMode = 'constant' | 'bpm_linked';
+
+export type LaneShuffleMode = 'normal' | 'mirror' | 'half_mirror' | 'random' | 's_random';
+
+export type LnConverterMode = 'original' | 'no_ln' | 'full_ln';
+
+export interface GamepadBindsConfig {
+  '4K': [number, number, number, number];
+  '6K': [number, number, number, number, number, number];
+}
 
 export interface TapNote {
   id: string;
@@ -142,6 +156,9 @@ export interface VisualSettings {
   laneColorPreset: LaneColorPreset;
   customLaneColors: CustomLaneColorsConfig;
   showKpsOverlay: boolean;
+  readingMod: ReadingMod;
+  scrollMode: ScrollMode;
+  hitPositionGhosts: boolean;
   receptorPositionPct: number; // 55 to 95 (% from top for downscroll, mirrored for upscroll)
   playingBarHeightPx: number; // 8 to 36 thickness of receptor/playing bar & bar-style notes
   playingBarLineThicknessPx: number; // 1 to 8 thickness of horizontal judgement hit-line
@@ -155,6 +172,7 @@ export interface GameplaySettings {
   judgementPreset: JudgementPreset;
   customWindows: TimingWindows;
   tailReleaseMode: TailReleaseMode;
+  ghostTapping: boolean;
 }
 
 export type PatternWeights = Record<BasePatternType, number>;
@@ -177,9 +195,14 @@ export interface DrillConfig {
   failCondition: FailCondition;
   accuracyFloorPct: number; // 85 to 99
   autoRestartOnFail: boolean;
+  laneShuffle: LaneShuffleMode;
+  lnConverter: LnConverterMode;
   mirror: boolean;
   seed: string;
   minReleaseGapMs: number; // default 80
+  // Adaptive Flow-Zone mode
+  adaptiveMinBpm: number;
+  adaptiveMaxBpm: number;
   // Ramp mode settings
   rampStartBpm: number;
   rampMaxBpm: number;
@@ -312,6 +335,7 @@ export interface DrillHistoryEntry {
 export interface PersistedSettings {
   version: number;
   keybinds: KeybindsConfig;
+  gamepadBinds: GamepadBindsConfig;
   audio: AudioSettings;
   visual: VisualSettings;
   gameplay: GameplaySettings;
@@ -321,6 +345,11 @@ export interface PersistedSettings {
 export const DEFAULT_KEYBINDS: KeybindsConfig = {
   '4K': ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
   '6K': ['KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK', 'KeyL'],
+};
+
+export const DEFAULT_GAMEPAD_BINDS: GamepadBindsConfig = {
+  '4K': [0, 1, 2, 3],
+  '6K': [0, 1, 2, 3, 4, 5],
 };
 
 export const DEFAULT_CUSTOM_LANE_COLORS: CustomLaneColorsConfig = {
@@ -354,6 +383,9 @@ export const DEFAULT_VISUAL_SETTINGS: VisualSettings = {
     '6K': [...DEFAULT_CUSTOM_LANE_COLORS['6K']] as [string, string, string, string, string, string],
   },
   showKpsOverlay: true,
+  readingMod: 'none',
+  scrollMode: 'constant',
+  hitPositionGhosts: false,
   receptorPositionPct: 84,
   playingBarHeightPx: 18,
   playingBarLineThicknessPx: 2,
@@ -375,20 +407,22 @@ export const DEFAULT_GAMEPLAY_SETTINGS: GameplaySettings = {
   judgementPreset: 'standard',
   customWindows: { ...DEFAULT_CUSTOM_WINDOWS },
   tailReleaseMode: 'lenient',
+  ghostTapping: true,
 };
 
 export const DEFAULT_PATTERN_WEIGHTS: PatternWeights = {
-  stairs: 15,
-  chords: 10,
-  trills: 12,
+  stairs: 14,
+  chords: 9,
+  trills: 11,
   jacks: 6,
-  streams: 18,
-  jumpstreams: 12,
-  handstreams: 6,
+  streams: 16,
+  jumpstreams: 11,
+  handstreams: 5,
   chordjacks: 6,
   minijacks: 5,
   ln_hybrids: 5,
   inverse_ln: 5,
+  polyrhythms: 7,
 };
 
 export const DEFAULT_DRILL_CONFIG: DrillConfig = {
@@ -409,9 +443,13 @@ export const DEFAULT_DRILL_CONFIG: DrillConfig = {
   failCondition: 'none',
   accuracyFloorPct: 95,
   autoRestartOnFail: false,
+  laneShuffle: 'normal',
+  lnConverter: 'original',
   mirror: false,
   seed: 'vsrg-001',
   minReleaseGapMs: 80,
+  adaptiveMinBpm: 90,
+  adaptiveMaxBpm: 220,
   rampStartBpm: 110,
   rampMaxBpm: 200,
   rampStepBpm: 5,
@@ -500,6 +538,7 @@ export function getPatternLabel(pattern: PatternType): string {
     minijacks: 'Minijacks',
     ln_hybrids: 'LN Hybrids',
     inverse_ln: 'Inverse LN',
+    polyrhythms: 'Polyrhythms',
     weighted_mix: 'Weighted Mix',
   };
   return labels[pattern];

@@ -10,6 +10,32 @@ import { buildDrillResult, computeAccuracy } from './analytics.ts';
 import { createEmptyJudgementCounts } from '../types/index.ts';
 import type { ImportedChart } from './parsers/types.ts';
 import { applyRateAndLoop } from './rateAndLoop.ts';
+import { applyChartTransforms } from './chartTransforms.ts';
+
+export interface AdaptiveEvaluation {
+  delta: number;
+  nextBpm: number;
+}
+
+/**
+ * Dynamic Flow-Zone Auto-BPM evaluation:
+ * >= 97% -> +2 BPM, < 93% -> -2 BPM, else hold.
+ */
+export function evaluateAdaptiveBlock(params: {
+  blockAccuracy: number;
+  currentBpm: number;
+  minBpm: number;
+  maxBpm: number;
+}): AdaptiveEvaluation {
+  const { blockAccuracy, currentBpm, minBpm, maxBpm } = params;
+  const lo = Math.min(minBpm, maxBpm);
+  const hi = Math.max(minBpm, maxBpm);
+  let delta = 0;
+  if (blockAccuracy >= 97) delta = 2;
+  else if (blockAccuracy < 93) delta = -2;
+  const nextBpm = Math.max(lo, Math.min(hi, currentBpm + delta));
+  return { delta: nextBpm - currentBpm, nextBpm };
+}
 
 export interface RampEvaluation {
   action: 'speed_up' | 'stop_accuracy_dip' | 'stop_max_bpm';
@@ -137,13 +163,42 @@ export class SessionController {
 
     if (config.trainingMode === 'timed') {
       const chart = generateChart(config);
+      const transformedNotes = applyChartTransforms(chart.notes, chart.laneCount, {
+        shuffle: config.laneShuffle ?? 'normal',
+        lnConverter: config.lnConverter ?? 'original',
+        seed: config.seed,
+        minReleaseGapMs: config.minReleaseGapMs ?? 80,
+      });
       this.currentBpm = chart.bpm;
       this.peakBpmReached = chart.bpm;
       this.drillDurationMs = chart.durationMs;
-      this.allGeneratedNotes = chart.notes;
-      this.judgement.loadNotes(chart.notes);
+      this.allGeneratedNotes = transformedNotes;
+      this.judgement.loadNotes(transformedNotes);
       this.streamGen = null;
       this.clock.play(-1200, chart.bpm);
+    } else if (config.trainingMode === 'adaptive') {
+      this.currentBpm = Math.max(
+        config.adaptiveMinBpm ?? 90,
+        Math.min(config.adaptiveMaxBpm ?? 220, config.bpm)
+      );
+      this.peakBpmReached = this.currentBpm;
+      this.streamGen = new PatternStreamGenerator({ ...config, bpm: this.currentBpm });
+      const blockNotes = this.streamGen.generateBlock({
+        startTimeMs: 0,
+        measures: 4,
+        bpm: this.currentBpm,
+        beatOffset: 0,
+        clampEndToBlock: true,
+      });
+      const blockDurationMs = 4 * 4 * (60000 / this.currentBpm);
+      this.nextBlockStartMs = blockDurationMs;
+      this.rampBlockEndMs = blockDurationMs;
+      this.nextBeatOffset = 16;
+      this.drillDurationMs = blockDurationMs;
+      this.allGeneratedNotes.push(...blockNotes);
+      this.judgement.loadNotes(blockNotes);
+      this.showBanner(`ADAPTIVE FLOW · ${this.currentBpm} BPM`, 1600);
+      this.clock.play(-1200, this.currentBpm);
     } else if (config.trainingMode === 'ramp') {
       this.currentBpm = Math.max(60, Math.min(260, config.rampStartBpm));
       this.peakBpmReached = this.currentBpm;
@@ -205,11 +260,17 @@ export class SessionController {
       endMeasure: opts.endMeasure,
       mirror: config.mirror,
     });
+    const transformedNotes = applyChartTransforms(sliced.notes, chart.laneCount, {
+      shuffle: config.laneShuffle ?? 'normal',
+      lnConverter: config.lnConverter ?? 'original',
+      seed: chart.title,
+      minReleaseGapMs: config.minReleaseGapMs ?? 80,
+    });
 
     this.currentBpm = sliced.effectiveBpm;
     this.peakBpmReached = sliced.effectiveBpm;
     this.drillDurationMs = sliced.durationMs;
-    this.allGeneratedNotes = sliced.notes;
+    this.allGeneratedNotes = transformedNotes;
     this.isPlaying = true;
     this.isPaused = false;
     this.judgement.setLaneCount(chart.laneCount);
@@ -217,7 +278,7 @@ export class SessionController {
       condition: config.failCondition ?? 'none',
       accuracyFloorPct: config.accuracyFloorPct ?? 95,
     });
-    this.judgement.loadNotes(sliced.notes);
+    this.judgement.loadNotes(transformedNotes);
 
     const leadInMs = opts.countIn ? -Math.max(1200, (60000 / Math.max(40, sliced.effectiveBpm)) * 4) : -800;
     this.showBanner(
@@ -393,6 +454,59 @@ export class SessionController {
         progressRatio:
           this.drillDurationMs > 0 ? Math.max(0, Math.min(1, songTimeMs / this.drillDurationMs)) : 0,
         rampLabel: null,
+        currentBpm: this.currentBpm,
+      };
+    }
+
+    if (mode === 'adaptive') {
+      const tailGrace = this.judgement.getWindows().bad + 80;
+      if (songTimeMs >= this.rampBlockEndMs + tailGrace && this.streamGen) {
+        const hits = this.judgement.getHitLog();
+        const blockHits = hits.slice(this.rampBlockHitStartIdx);
+        this.rampBlockHitStartIdx = hits.length;
+
+        const counts = createEmptyJudgementCounts();
+        for (const h of blockHits) counts[h.judgement] += 1;
+        const blockAcc = computeAccuracy(counts);
+
+        const evaluation = evaluateAdaptiveBlock({
+          blockAccuracy: blockAcc,
+          currentBpm: this.currentBpm,
+          minBpm: this.activeConfig.adaptiveMinBpm ?? 90,
+          maxBpm: this.activeConfig.adaptiveMaxBpm ?? 220,
+        });
+
+        this.currentBpm = evaluation.nextBpm;
+        this.peakBpmReached = Math.max(this.peakBpmReached, this.currentBpm);
+        this.clock.setBpm(this.currentBpm);
+
+        const nextStart = Math.max(this.nextBlockStartMs, songTimeMs + 300);
+        const nextNotes = this.streamGen.generateBlock({
+          startTimeMs: nextStart,
+          measures: 4,
+          bpm: this.currentBpm,
+          beatOffset: this.nextBeatOffset,
+          clampEndToBlock: true,
+        });
+        const blockDurationMs = 4 * 4 * (60000 / this.currentBpm);
+        this.nextBlockStartMs = nextStart + blockDurationMs;
+        this.rampBlockEndMs = this.nextBlockStartMs;
+        this.nextBeatOffset += 16;
+        this.drillDurationMs = this.nextBlockStartMs;
+        this.allGeneratedNotes.push(...nextNotes);
+        this.judgement.appendNotes(nextNotes);
+        const arrow = evaluation.delta > 0 ? '+2' : evaluation.delta < 0 ? '-2' : 'HOLD';
+        this.showBanner(`FLOW ${arrow} → ${this.currentBpm} BPM (${blockAcc.toFixed(1)}%)`, 1800);
+      }
+
+      const blockMs = 4 * 4 * (60000 / this.currentBpm);
+      const blockStart = this.rampBlockEndMs - blockMs;
+      return {
+        isPlaying: this.isPlaying,
+        isPaused: this.isPaused,
+        bannerText: this.bannerText,
+        progressRatio: Math.max(0, Math.min(1, (songTimeMs - blockStart) / blockMs)),
+        rampLabel: 'FLOW BPM',
         currentBpm: this.currentBpm,
       };
     }

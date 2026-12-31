@@ -10,7 +10,7 @@ import {
   type Subdivision,
 } from '../../types/index.ts';
 
-const ALL_PATTERNS: PatternType[] = [
+  const ALL_PATTERNS: PatternType[] = [
   'stairs',
   'chords',
   'trills',
@@ -22,6 +22,7 @@ const ALL_PATTERNS: PatternType[] = [
   'minijacks',
   'ln_hybrids',
   'inverse_ln',
+  'polyrhythms',
   'weighted_mix',
 ];
 const ALL_SUBDIVISIONS: Subdivision[] = [4, 8, 12, 16];
@@ -166,5 +167,24 @@ describe('Phase 2: Procedural Pattern Generator (4K & 6K, 12 Pattern Types & Han
     acc.update(500 + 21 * 300 + 200); // 22 misses (>= 20 notes)
     expect(acc.isFailed()).toBe(true);
     expect(acc.getFailReason()).toContain('Accuracy below');
+  });
+
+  it('adjusts Adaptive Flow-Zone BPM smoothly (+2 >= 97%, -2 < 93%, hold in between)', async () => {
+    const { evaluateAdaptiveBlock } = await import('../sessionController.ts');
+    expect(evaluateAdaptiveBlock({ blockAccuracy: 98.5, currentBpm: 130, minBpm: 90, maxBpm: 220 })).toEqual({
+      delta: 2,
+      nextBpm: 132,
+    });
+    expect(evaluateAdaptiveBlock({ blockAccuracy: 91.0, currentBpm: 130, minBpm: 90, maxBpm: 220 })).toEqual({
+      delta: -2,
+      nextBpm: 128,
+    });
+    expect(evaluateAdaptiveBlock({ blockAccuracy: 95.0, currentBpm: 130, minBpm: 90, maxBpm: 220 })).toEqual({
+      delta: 0,
+      nextBpm: 130,
+    });
+    // Clamping
+    expect(evaluateAdaptiveBlock({ blockAccuracy: 99.0, currentBpm: 220, minBpm: 90, maxBpm: 220 }).nextBpm).toBe(220);
+    expect(evaluateAdaptiveBlock({ blockAccuracy: 80.0, currentBpm: 90, minBpm: 90, maxBpm: 220 }).nextBpm).toBe(90);
   });
 });

@@ -1,19 +1,24 @@
 import { useEffect, useState } from 'react';
 import { X, Volume2, VolumeX, Keyboard, Activity, RotateCcw } from 'lucide-react';
 import {
+  DEFAULT_GAMEPAD_BINDS,
   DEFAULT_KEYBINDS,
   DEFAULT_VISUAL_SETTINGS,
   formatKeyCode,
   type AudioSettings,
+  type GamepadBindsConfig,
   type GameplaySettings,
   type HitsoundPack,
   type KeyMode,
   type KeybindsConfig,
   type LaneColorPreset,
   type NoteStyle,
+  type ReadingMod,
+  type ScrollMode,
   type VisualSettings,
 } from '../types/index.ts';
 import { remapLaneKey } from '../engine/input.ts';
+import { GamepadPoller } from '../engine/gamepad.ts';
 import { JUDGEMENT_PRESET_META, getPresetWindows } from '../engine/judgement.ts';
 import { LANE_COLOR_PRESETS, SNAP_LEGEND } from '../engine/snapColor.ts';
 
@@ -22,6 +27,8 @@ interface SettingsDrawerProps {
   onClose: () => void;
   keybinds: KeybindsConfig;
   onChangeKeybinds: (kb: KeybindsConfig) => void;
+  gamepadBinds: GamepadBindsConfig;
+  onChangeGamepadBinds: (gb: GamepadBindsConfig) => void;
   audio: AudioSettings;
   onChangeAudio: (updater: (prev: AudioSettings) => AudioSettings) => void;
   visual: VisualSettings;
@@ -40,6 +47,8 @@ export function SettingsDrawer({
   onClose,
   keybinds,
   onChangeKeybinds,
+  gamepadBinds,
+  onChangeGamepadBinds,
   audio,
   onChangeAudio,
   visual,
@@ -54,6 +63,35 @@ export function SettingsDrawer({
   const [kbMode, setKbMode] = useState<KeyMode>('4K');
   const [captureLane, setCaptureLane] = useState<number | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [gpCaptureLane, setGpCaptureLane] = useState<number | null>(null);
+  const [gpName, setGpName] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const poller = new GamepadPoller();
+    setGpName(poller.getConnectedName());
+    if (gpCaptureLane === null) return;
+    let raf = 0;
+    const scan = () => {
+      const btn = poller.detectFirstPressedButton();
+      if (btn !== null) {
+        if (kbMode === '4K') {
+          const next = [...gamepadBinds['4K']] as [number, number, number, number];
+          next[gpCaptureLane] = btn;
+          onChangeGamepadBinds({ ...gamepadBinds, '4K': next });
+        } else {
+          const next = [...gamepadBinds['6K']] as [number, number, number, number, number, number];
+          next[gpCaptureLane] = btn;
+          onChangeGamepadBinds({ ...gamepadBinds, '6K': next });
+        }
+        setGpCaptureLane(null);
+        return;
+      }
+      raf = requestAnimationFrame(scan);
+    };
+    raf = requestAnimationFrame(scan);
+    return () => cancelAnimationFrame(raf);
+  }, [isOpen, gpCaptureLane, kbMode, gamepadBinds, onChangeGamepadBinds]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -311,6 +349,63 @@ export function SettingsDrawer({
                     className="accent-cyan-400"
                   />
                 </label>
+
+                {/* Reading Modifiers */}
+                <div className="space-y-2 pt-3 border-t border-slate-800">
+                  <span className="text-xs font-semibold text-cyan-300 uppercase tracking-wider">
+                    Reading Mods
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {([
+                      ['none', 'Normal'],
+                      ['fade_in', 'Fade-In'],
+                      ['fade_out', 'Fade-Out'],
+                    ] as Array<[ReadingMod, string]>).map(([mod, label]) => (
+                      <button
+                        key={mod}
+                        type="button"
+                        onClick={() => onChangeVisual((v) => ({ ...v, readingMod: mod }))}
+                        className={`py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          visual.readingMod === mod
+                            ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                            : 'bg-slate-800 border-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {([
+                      ['constant', 'Constant (C-Mod)'],
+                      ['bpm_linked', 'BPM-Linked (X-Mod)'],
+                    ] as Array<[ScrollMode, string]>).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => onChangeVisual((v) => ({ ...v, scrollMode: mode }))}
+                        className={`py-1.5 rounded-lg text-[11px] font-semibold border ${
+                          visual.scrollMode === mode
+                            ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                            : 'bg-slate-800 border-slate-700 text-slate-400'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="flex items-center justify-between pt-1 text-xs text-slate-300 cursor-pointer">
+                    <span>Hit-Position Ghosts (220ms)</span>
+                    <input
+                      type="checkbox"
+                      checked={visual.hitPositionGhosts}
+                      onChange={(e) =>
+                        onChangeVisual((v) => ({ ...v, hitPositionGhosts: e.target.checked }))
+                      }
+                      className="accent-cyan-400"
+                    />
+                  </label>
+                </div>
               </div>
 
               {/* Responsive Auto-Resize */}
@@ -828,6 +923,45 @@ export function SettingsDrawer({
                   Test Keyboard / NKRO
                 </button>
               </div>
+
+              {/* Gamepad / Arcade Controller */}
+              <div className="space-y-2.5 pt-4 border-t border-slate-800">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-300">Gamepad / Arcade Controller</span>
+                  <span className="text-[10px] font-mono text-slate-500 truncate max-w-[140px]">
+                    {gpName ?? 'No pad detected'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {gamepadBinds[kbMode].map((btnIdx, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setGpCaptureLane(idx)}
+                      className={`py-2 rounded-lg border font-mono text-xs flex flex-col items-center ${
+                        gpCaptureLane === idx
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200 animate-pulse'
+                          : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-cyan-500/50'
+                      }`}
+                    >
+                      <span className="text-[9px] text-slate-500">L{idx + 1}</span>
+                      <span>{gpCaptureLane === idx ? 'Press btn...' : `BTN ${btnIdx}`}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeGamepadBinds({
+                      '4K': [...DEFAULT_GAMEPAD_BINDS['4K']] as [number, number, number, number],
+                      '6K': [...DEFAULT_GAMEPAD_BINDS['6K']] as [number, number, number, number, number, number],
+                    })
+                  }
+                  className="text-[11px] text-slate-500 hover:text-slate-300"
+                >
+                  Reset Gamepad Binds
+                </button>
+              </div>
             </div>
           )}
 
@@ -926,6 +1060,23 @@ export function SettingsDrawer({
                     </div>
                   </button>
                 </div>
+              </div>
+
+              <div className="space-y-2 pt-3 border-t border-slate-800">
+                <label className="flex items-center justify-between text-xs text-slate-200 font-semibold cursor-pointer">
+                  <span>Ghost Tapping (Ignore empty presses)</span>
+                  <input
+                    type="checkbox"
+                    checked={gameplay.ghostTapping}
+                    onChange={(e) =>
+                      onChangeGameplay((g) => ({ ...g, ghostTapping: e.target.checked }))
+                    }
+                    className="accent-cyan-400"
+                  />
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  When OFF (Strict Anti-Mash), pressing an empty lane counts as a Miss and drains HP.
+                </p>
               </div>
             </div>
           )}

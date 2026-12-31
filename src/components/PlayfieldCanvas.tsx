@@ -1,16 +1,23 @@
 import { useEffect, useRef } from 'react';
 import { renderPlayfield } from '../engine/renderer.ts';
 import { computePlayfieldLayout } from '../engine/layout.ts';
+import { GamepadPoller } from '../engine/gamepad.ts';
 import type { AudioClock } from '../engine/audio.ts';
 import type { InputManager } from '../engine/input.ts';
 import type { JudgementEngine } from '../engine/judgement.ts';
-import type { KeyMode, KeybindsConfig, VisualSettings } from '../types/index.ts';
+import type {
+  GamepadBindsConfig,
+  KeyMode,
+  KeybindsConfig,
+  VisualSettings,
+} from '../types/index.ts';
 
 export interface PlayfieldHudRef {
   bannerText: string | null;
   progressRatio: number | null;
   rampLabel: string | null;
   toastText: string | null;
+  pbPaceDelta?: number | null;
   isPlaying: boolean;
   isPaused: boolean;
   onTick?: (songTimeMs: number) => void;
@@ -22,6 +29,7 @@ interface PlayfieldCanvasProps {
   judgementEngine: JudgementEngine;
   keyMode: KeyMode;
   keybinds: KeybindsConfig;
+  gamepadBinds: GamepadBindsConfig;
   visual: VisualSettings;
   onChangeVisual: (updater: (prev: VisualSettings) => VisualSettings) => void;
   modalOpen?: boolean;
@@ -43,6 +51,7 @@ export function PlayfieldCanvas({
   judgementEngine,
   keyMode,
   keybinds,
+  gamepadBinds,
   visual,
   onChangeVisual,
   modalOpen = false,
@@ -51,6 +60,7 @@ export function PlayfieldCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const cssSizeRef = useRef({ width: 640, height: 600 });
+  const gamepadPollerRef = useRef<GamepadPoller>(new GamepadPoller());
   const barDragRef = useRef<{ hovered: boolean; dragging: boolean; pointerId: number | null }>({
     hovered: false,
     dragging: false,
@@ -69,6 +79,7 @@ export function PlayfieldCanvas({
     judgementEngine,
     keyMode,
     keybinds,
+    gamepadBinds,
     visual,
     onChangeVisual,
     modalOpen,
@@ -79,6 +90,7 @@ export function PlayfieldCanvas({
     judgementEngine,
     keyMode,
     keybinds,
+    gamepadBinds,
     visual,
     onChangeVisual,
     modalOpen,
@@ -138,6 +150,14 @@ export function PlayfieldCanvas({
       const inputManager = p.inputManagerRef.current;
       const songTimeMs = audioClock ? audioClock.getSongTimeMs() : 0;
 
+      if (hud.isPlaying && !hud.isPaused && !p.modalOpen && inputManager) {
+        gamepadPollerRef.current.poll(
+          p.gamepadBinds[p.keyMode],
+          (lane) => inputManager.triggerVirtualPress(lane),
+          (lane) => inputManager.triggerVirtualRelease(lane)
+        );
+      }
+
       if (hud.isPlaying && !hud.isPaused) {
         p.judgementEngine.update(songTimeMs);
         hud.onTick?.(songTimeMs);
@@ -185,6 +205,7 @@ export function PlayfieldCanvas({
           dragging: widthDragRef.current.dragging,
         },
         kpsSnapshot: inputManager ? inputManager.getKpsSnapshot(nowMs) : undefined,
+        pbPaceDelta: hud.pbPaceDelta,
         perfNowMs: nowMs,
       });
 

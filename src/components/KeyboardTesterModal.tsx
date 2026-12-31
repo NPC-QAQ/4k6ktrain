@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, Keyboard, AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
 import { formatKeyCode, type KeyMode, type KeybindsConfig } from '../types/index.ts';
+import { isSwitchChatter } from '../engine/chatter.ts';
 
 interface KeyboardTesterModalProps {
   isOpen: boolean;
@@ -48,7 +49,7 @@ export function KeyboardTesterModal({
           ...map,
           [e.code]: map[e.code] === undefined ? dt : Math.min(map[e.code], dt),
         }));
-        if (dt < 12) {
+        if (isSwitchChatter(dt)) {
           setChatterLog((log) => [
             { code: e.code, intervalMs: dt, time: new Date().toLocaleTimeString() },
             ...log.slice(0, 14),

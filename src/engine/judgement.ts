@@ -114,6 +114,14 @@ export interface ErrorBarTick {
   perfTimeMs: number;
 }
 
+export interface HitGhost {
+  lane: number;
+  noteTimeMs: number;
+  hitTimeMs: number;
+  beatIndex: number;
+  perfTimeMs: number;
+}
+
 export function gradeTiming(absErrorMs: number, windows: TimingWindows): JudgementType | null {
   if (absErrorMs <= windows.marvelous) return 'marvelous';
   if (absErrorMs <= windows.perfect) return 'perfect';
@@ -142,6 +150,7 @@ export class JudgementEngine {
 
   private failCondition: FailCondition = 'none';
   private accuracyFloorPct = 95;
+  private ghostTapping = true;
   private hp = 100;
   private failed = false;
   private failReason: string | undefined;
@@ -150,6 +159,7 @@ export class JudgementEngine {
   private hitLog: HitRecord[] = [];
   private recentErrors: ErrorBarTick[] = [];
   private recentHitTimes: number[] = [];
+  private hitGhosts: HitGhost[] = [];
 
   private combo = 0;
   private maxCombo = 0;
@@ -213,6 +223,22 @@ export class JudgementEngine {
     return this.failReason;
   }
 
+  public setGhostTapping(enabled: boolean): void {
+    this.ghostTapping = enabled;
+  }
+
+  public getGhostTapping(): boolean {
+    return this.ghostTapping;
+  }
+
+  public getHitGhosts(nowPerfMs?: number): readonly HitGhost[] {
+    const now = nowPerfMs ?? this.nowPerfMs();
+    while (this.hitGhosts.length > 0 && now - this.hitGhosts[0].perfTimeMs > 220) {
+      this.hitGhosts.shift();
+    }
+    return this.hitGhosts;
+  }
+
   public getTailMode(): TailReleaseMode {
     return this.tailMode;
   }
@@ -242,6 +268,7 @@ export class JudgementEngine {
     this.hitLog = [];
     this.recentErrors = [];
     this.recentHitTimes = [];
+    this.hitGhosts = [];
     this.combo = 0;
     this.maxCombo = 0;
     this.hp = 100;
@@ -372,10 +399,31 @@ export class JudgementEngine {
       if (rn.note.timeMs - songTimeMs > windows.bad) break;
     }
 
-    if (!bestCandidate) return null;
+    if (!bestCandidate) {
+      if (!this.ghostTapping) {
+        this.recordJudgement({
+          noteId: `ghost-${lane}-${Math.round(songTimeMs)}`,
+          lane,
+          part: 'tap',
+          targetTimeMs: songTimeMs,
+          actualTimeMs: songTimeMs,
+          errorMs: null,
+          judgement: 'miss',
+        });
+        return 'miss';
+      }
+      return null;
+    }
 
     const errorMs = songTimeMs - bestCandidate.note.timeMs;
     const judgement = gradeTiming(Math.abs(errorMs), windows) ?? 'bad';
+    this.hitGhosts.push({
+      lane,
+      noteTimeMs: bestCandidate.note.timeMs,
+      hitTimeMs: songTimeMs,
+      beatIndex: bestCandidate.note.beatIndex,
+      perfTimeMs: this.nowPerfMs(),
+    });
 
     if (bestCandidate.note.type === 'tap') {
       bestCandidate.state = 'hit';

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parseOsuChart } from '../parsers/osuParser.ts';
 import { parseSmChart } from '../parsers/smParser.ts';
 import { applyRateAndLoop, computeMeasureDensities } from '../rateAndLoop.ts';
+import { applyChartTransforms } from '../chartTransforms.ts';
+import { validateChart } from '../patternGenerator.ts';
 
 const OSU_4K_FIXTURE = `osu file format v14
 
@@ -149,5 +151,45 @@ describe('Phase 3: Offline .osu & .sm Chart Parsers + Rate/Loop Engine', () => {
 
     const densities = computeMeasureDensities(r4.chart);
     expect(densities.reduce((a, b) => a + b, 0)).toBe(r4.chart.notes.length);
+  });
+
+  it('applies all 5 lane shuffles and 3 LN converters with zero overlaps or minReleaseGapMs violations', () => {
+    const r4 = parseOsuChart(OSU_4K_FIXTURE);
+    expect(r4.ok).toBe(true);
+    if (!r4.ok) return;
+
+    const shuffles = ['normal', 'mirror', 'half_mirror', 'random', 's_random'] as const;
+    const converters = ['original', 'no_ln', 'full_ln'] as const;
+
+    for (const shuffle of shuffles) {
+      for (const lnConverter of converters) {
+        const transformed = applyChartTransforms(r4.chart.notes, r4.chart.laneCount, {
+          shuffle,
+          lnConverter,
+          seed: 'xform-seed-1',
+          minReleaseGapMs: 80,
+        });
+        const check = validateChart(
+          {
+            keyMode: r4.chart.keyMode,
+            laneCount: r4.chart.laneCount,
+            bpm: r4.chart.bpm,
+            subdivision: 16,
+            durationMs: r4.chart.durationMs + 500,
+            measures: r4.chart.totalMeasures,
+            seed: 'xform',
+            mirror: false,
+            notes: transformed,
+            avgNps: 1,
+            peakNps: 1,
+          },
+          80
+        );
+        expect(check.valid, `${shuffle} + ${lnConverter}: ${check.errors.join('; ')}`).toBe(true);
+        if (lnConverter === 'no_ln') {
+          expect(transformed.every((n) => n.type === 'tap')).toBe(true);
+        }
+      }
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { X, RotateCcw, FlipHorizontal, TrendingUp, AlertTriangle } from 'lucide-react';
+import { X, RotateCcw, FlipHorizontal, TrendingUp, AlertTriangle, PlayCircle } from 'lucide-react';
 import {
   formatKeyCode,
   getPatternLabel,
@@ -12,6 +12,8 @@ import { buildHitErrorHistogram } from '../engine/analytics.ts';
 interface ResultsModalProps {
   result: DrillResult | null;
   keybinds: KeybindsConfig;
+  canWatchReplay?: boolean;
+  onWatchReplay?: () => void;
   onRetrySameSeed: () => void;
   onMirrorRetry: () => void;
   onPlusFiveBpm: () => void;
@@ -30,6 +32,8 @@ const GRADE_STYLES: Record<Grade, string> = {
 export function ResultsModal({
   result,
   keybinds,
+  canWatchReplay = false,
+  onWatchReplay,
   onRetrySameSeed,
   onMirrorRetry,
   onPlusFiveBpm,
@@ -492,6 +496,16 @@ export function ResultsModal({
 
         {/* Footer Actions */}
         <div className="px-6 py-4 border-t border-slate-800 bg-slate-950/60 flex flex-wrap items-center justify-end gap-2.5">
+          {canWatchReplay && onWatchReplay && (
+            <button
+              type="button"
+              onClick={onWatchReplay}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 transition-colors"
+            >
+              <PlayCircle className="w-4 h-4" />
+              Watch Replay
+            </button>
+          )}
           <button
             type="button"
             onClick={onRetrySameSeed}

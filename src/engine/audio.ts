@@ -44,8 +44,9 @@ export interface AudioBufferLike {
 
 export interface AudioBufferSourceNodeLike {
   buffer: AudioBufferLike | null;
+  playbackRate?: AudioParamLike;
   connect(destination: unknown): unknown;
-  start(when?: number): void;
+  start(when?: number, offset?: number): void;
   stop(when?: number): void;
 }
 
@@ -63,6 +64,7 @@ export interface AudioContextLike {
   destination: AudioDestinationNode | unknown;
   resume(): Promise<void>;
   close?(): Promise<void>;
+  decodeAudioData?(data: ArrayBuffer): Promise<AudioBufferLike>;
   createGain(): GainNodeLike;
   createOscillator(): OscillatorNodeLike;
   createBuffer(channels: number, length: number, sampleRate: number): AudioBufferLike;
@@ -80,6 +82,12 @@ export class AudioClock {
   private backingGain: GainNodeLike | null = null;
   private hitsoundGain: GainNodeLike | null = null;
   private lnReleaseGain: GainNodeLike | null = null;
+  private audioTrackGain: GainNodeLike | null = null;
+  private audioTrackBuffer: (AudioBufferLike & { duration?: number }) | null = null;
+  private audioTrackSource: AudioBufferSourceNodeLike | null = null;
+  private audioTrackVolume = 0.7;
+  private playbackRate = 1.0;
+  private subdivisionAccent: 'none' | 'triplet' | 'swing' = 'none';
   private noiseBuffer: AudioBufferLike | null = null;
   private disableAudioNodes: boolean;
 
@@ -150,6 +158,10 @@ export class AudioClock {
     this.lnReleaseGain = ctx.createGain();
     this.lnReleaseGain.gain.value = this.lnReleaseTickEnabled ? this.lnReleaseTickVolume : 0;
     this.lnReleaseGain.connect(ctx.destination);
+
+    this.audioTrackGain = ctx.createGain();
+    this.audioTrackGain.gain.value = this.audioTrackVolume;
+    this.audioTrackGain.connect(ctx.destination);
 
     // Build reusable 100ms mono white-noise buffer
     const length = Math.max(1, Math.floor(ctx.sampleRate * 0.1));
@@ -243,6 +255,76 @@ export class AudioClock {
     this.updateGainNodes();
   }
 
+  public setSubdivisionAccent(mode: 'none' | 'triplet' | 'swing'): void {
+    this.subdivisionAccent = mode;
+  }
+
+  public setAudioTrackVolume(volume: number): void {
+    this.audioTrackVolume = clamp(volume, 0, 1);
+    if (this.ctx && this.audioTrackGain) {
+      this.audioTrackGain.gain.setValueAtTime(this.audioTrackVolume, this.ctx.currentTime);
+    }
+  }
+
+  public setPlaybackRate(rate: number): void {
+    this.playbackRate = clamp(rate, 0.5, 1.5);
+    if (this.audioTrackSource?.playbackRate && this.ctx) {
+      this.audioTrackSource.playbackRate.setValueAtTime(this.playbackRate, this.ctx.currentTime);
+    }
+  }
+
+  public hasAudioTrack(): boolean {
+    return this.audioTrackBuffer !== null;
+  }
+
+  public getAudioTrackDurationSec(): number {
+    return this.audioTrackBuffer?.duration ?? 0;
+  }
+
+  public async loadAudioTrack(arrayBuffer: ArrayBuffer): Promise<number> {
+    const ctx = this.ensureContext();
+    if (!ctx.decodeAudioData) {
+      throw new Error('decodeAudioData is unavailable in this environment.');
+    }
+    const decoded = (await ctx.decodeAudioData(arrayBuffer.slice(0))) as AudioBufferLike & {
+      duration?: number;
+    };
+    this.stopAudioTrackSource();
+    this.audioTrackBuffer = decoded;
+    return decoded.duration ?? 0;
+  }
+
+  public clearAudioTrack(): void {
+    this.stopAudioTrackSource();
+    this.audioTrackBuffer = null;
+  }
+
+  private stopAudioTrackSource(): void {
+    if (this.audioTrackSource) {
+      try {
+        this.audioTrackSource.stop();
+      } catch {
+        // Ignore already-stopped nodes
+      }
+      this.audioTrackSource = null;
+    }
+  }
+
+  private startAudioTrackAt(songTimeMs: number): void {
+    this.stopAudioTrackSource();
+    if (!this.ctx || !this.audioTrackBuffer || !this.audioTrackGain || this.disableAudioNodes) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.audioTrackBuffer;
+    if (src.playbackRate) {
+      src.playbackRate.setValueAtTime(this.playbackRate, this.ctx.currentTime);
+    }
+    src.connect(this.audioTrackGain);
+    const delaySec = songTimeMs < 0 ? -songTimeMs / 1000 : 0;
+    const offsetSec = songTimeMs > 0 ? (songTimeMs / 1000) * this.playbackRate : 0;
+    src.start(this.ctx.currentTime + delaySec, offsetSec);
+    this.audioTrackSource = src;
+  }
+
   public getRawAudioTimeSec(): number {
     if (!this.ctx) return 0;
     return this.ctx.currentTime;
@@ -304,6 +386,7 @@ export class AudioClock {
     }
 
     // Schedule immediately once, then maintain 25ms lookahead interval
+    this.startAudioTrackAt(initialSongTimeMs);
     this.schedulerTick();
     this.schedulerTimer = setInterval(() => this.schedulerTick(), LOOKAHEAD_INTERVAL_MS);
   }
@@ -312,6 +395,7 @@ export class AudioClock {
     if (this.state !== 'playing') return;
     this.pausedSongTimeMs = this.getSongTimeMs();
     this.stopScheduler();
+    this.stopAudioTrackSource();
     this.state = 'paused';
   }
 
@@ -332,12 +416,14 @@ export class AudioClock {
     this.nextBeatAudioTimeSec =
       this.playStartAudioTimeSec + (nextIdx * beatDurationSec - currentSongSec);
 
+    this.startAudioTrackAt(this.pausedSongTimeMs);
     this.schedulerTick();
     this.schedulerTimer = setInterval(() => this.schedulerTick(), LOOKAHEAD_INTERVAL_MS);
   }
 
   public stop(): void {
     this.stopScheduler();
+    this.stopAudioTrackSource();
     this.state = 'stopped';
     this.pausedSongTimeMs = 0;
     this.baseSongTimeMs = 0;
@@ -388,6 +474,17 @@ export class AudioClock {
       this.playWoodblock(when, beatInMeasure === 0);
     } else {
       this.playDrums(when, beatInMeasure);
+    }
+
+    // Subtle accented subdivision ticks for polyrhythm / triplet drills
+    if (this.subdivisionAccent !== 'none') {
+      const beatSec = 60 / this.bpm;
+      if (this.subdivisionAccent === 'triplet') {
+        this.playHiHat(when + beatSec / 3, 0.11);
+        this.playHiHat(when + (2 * beatSec) / 3, 0.11);
+      } else if (this.subdivisionAccent === 'swing') {
+        this.playHiHat(when + (2 * beatSec) / 3, 0.13);
+      }
     }
   }
 

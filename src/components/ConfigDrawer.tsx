@@ -1,10 +1,12 @@
-import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { Shuffle, FlipHorizontal, ChevronLeft, ChevronRight, RotateCcw, Copy, Download, Crosshair } from 'lucide-react';
 import {
   DEFAULT_VISUAL_SETTINGS,
   getPatternLabel,
   type BasePatternType,
   type DrillConfig,
   type FailCondition,
+  type LaneShuffleMode,
+  type LnConverterMode,
   type NoteStyle,
   type PatternType,
   type Subdivision,
@@ -12,6 +14,8 @@ import {
   type VisualSettings,
 } from '../types/index.ts';
 import { generateRandomSeedString } from '../engine/prng.ts';
+import { encodeChallengeCode, decodeChallengeCode } from '../engine/challengeCode.ts';
+import { useState } from 'react';
 
 interface ConfigDrawerProps {
   config: DrillConfig;
@@ -21,6 +25,7 @@ interface ConfigDrawerProps {
   onToggleOpen: () => void;
   onChange: (updater: (prev: DrillConfig) => DrillConfig) => void;
   onChangeVisual: (updater: (prev: VisualSettings) => VisualSettings) => void;
+  onFixWeakSpot?: () => void;
 }
 
 const NOTE_DESIGN_OPTIONS: Array<{ id: NoteStyle; label: string }> = [
@@ -63,6 +68,7 @@ const PATTERN_OPTIONS: PatternType[] = [
   'minijacks',
   'ln_hybrids',
   'inverse_ln',
+  'polyrhythms',
   'weighted_mix',
 ];
 
@@ -78,6 +84,7 @@ const BASE_PATTERN_KEYS: BasePatternType[] = [
   'minijacks',
   'ln_hybrids',
   'inverse_ln',
+  'polyrhythms',
 ];
 
 export function ConfigDrawer({
@@ -88,7 +95,9 @@ export function ConfigDrawer({
   onToggleOpen,
   onChange,
   onChangeVisual,
+  onFixWeakSpot,
 }: ConfigDrawerProps) {
+  const [codeStatus, setCodeStatus] = useState<string | null>(null);
   const collapsed = !isOpen || isPlaying;
 
   return (
@@ -132,11 +141,12 @@ export function ConfigDrawer({
           <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Training Mode
           </label>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-4 gap-1">
             {([
               ['timed', 'Timed'],
               ['ramp', 'Ramp'],
-              ['endless', 'Endless'],
+              ['adaptive', 'Flow'],
+              ['endless', 'End'],
             ] as Array<[TrainingMode, string]>).map(([mode, label]) => (
               <button
                 key={mode}
@@ -232,7 +242,47 @@ export function ConfigDrawer({
         )}
 
         {/* BPM & Subdivision */}
-        {config.trainingMode !== 'ramp' ? (
+        {config.trainingMode === 'adaptive' ? (
+          <div className="rounded-lg bg-slate-950/70 border border-emerald-900/50 p-3 space-y-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+              Flow-Zone Auto-BPM (+2 ≥97% / -2 &lt;93%)
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Min BPM</span>
+                <input
+                  type="number"
+                  min={60}
+                  max={240}
+                  value={config.adaptiveMinBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      adaptiveMinBpm: Math.max(60, Math.min(240, Number(e.target.value) || 90)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Max BPM</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={260}
+                  value={config.adaptiveMaxBpm}
+                  onChange={(e) =>
+                    onChange((c) => ({
+                      ...c,
+                      adaptiveMaxBpm: Math.max(80, Math.min(260, Number(e.target.value) || 220)),
+                    }))
+                  }
+                  className="w-full rounded bg-slate-900 border border-slate-700 px-2 py-1 font-mono text-slate-100"
+                />
+              </label>
+            </div>
+          </div>
+        ) : config.trainingMode !== 'ramp' ? (
           <div className="space-y-2">
             <div className="flex justify-between text-[11px]">
               <span className="font-semibold uppercase tracking-wider text-slate-400">BPM</span>
@@ -661,6 +711,44 @@ export function ConfigDrawer({
           </div>
         </div>
 
+        {/* Shuffle & LN Converter */}
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+          <label className="space-y-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Lane Shuffle
+            </span>
+            <select
+              value={config.laneShuffle}
+              onChange={(e) =>
+                onChange((c) => ({ ...c, laneShuffle: e.target.value as LaneShuffleMode }))
+              }
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-100"
+            >
+              <option value="normal">Normal</option>
+              <option value="mirror">Mirror</option>
+              <option value="half_mirror">Half-Mirror</option>
+              <option value="random">Random</option>
+              <option value="s_random">S-Random</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              LN Converter
+            </span>
+            <select
+              value={config.lnConverter}
+              onChange={(e) =>
+                onChange((c) => ({ ...c, lnConverter: e.target.value as LnConverterMode }))
+              }
+              className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2 py-1.5 text-[11px] text-slate-100"
+            >
+              <option value="original">Original</option>
+              <option value="no_ln">No-LN</option>
+              <option value="full_ln">Full-LN</option>
+            </select>
+          </label>
+        </div>
+
         {/* Mirror & Seed */}
         <div className="space-y-2 pt-2 border-t border-slate-800">
           <button
@@ -678,7 +766,7 @@ export function ConfigDrawer({
 
           <div className="space-y-1">
             <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              RNG Seed
+              RNG Seed &amp; Challenge Code
             </label>
             <div className="flex gap-1.5">
               <input
@@ -697,7 +785,59 @@ export function ConfigDrawer({
                 <Shuffle className="w-3.5 h-3.5" />
               </button>
             </div>
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const code = encodeChallengeCode({ kind: 'drill', config });
+                  navigator.clipboard?.writeText(code).catch(() => {});
+                  setCodeStatus('Copied!');
+                  setTimeout(() => setCodeStatus(null), 2000);
+                }}
+                className="flex items-center justify-center gap-1 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200"
+              >
+                <Copy className="w-3 h-3" />
+                Copy Code
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const raw = window.prompt('Paste Challenge Code (VSRG1:...):');
+                  if (!raw) return;
+                  const res = decodeChallengeCode(raw);
+                  if (!res.ok) {
+                    setCodeStatus(res.error);
+                    return;
+                  }
+                  if (res.payload.kind === 'drill') {
+                    onChange(() => res.payload.kind === 'drill' ? res.payload.config : config);
+                    setCodeStatus('Code loaded!');
+                  } else {
+                    setCodeStatus('Use Playlists to load');
+                  }
+                  setTimeout(() => setCodeStatus(null), 2500);
+                }}
+                className="flex items-center justify-center gap-1 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200"
+              >
+                <Download className="w-3 h-3" />
+                Load Code
+              </button>
+            </div>
+            {codeStatus && (
+              <div className="text-[10px] font-mono text-cyan-300 text-center">{codeStatus}</div>
+            )}
           </div>
+
+          {onFixWeakSpot && (
+            <button
+              type="button"
+              onClick={onFixWeakSpot}
+              className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 transition-colors"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              Fix My Weak Spot (3-Min)
+            </button>
+          )}
         </div>
         </div>
       </aside>

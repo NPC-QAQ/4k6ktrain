@@ -109,4 +109,20 @@ describe('Phase 1 Upgrade: Judgement Window Presets', () => {
     engine.loadNotes([{ id: 't1', type: 'tap', lane: 0, timeMs: 1000, endTimeMs: 1000, beatIndex: 0 }]);
     expect(engine.handlePress(0, 1015)).toBe('perfect');
   });
+
+  it('supports permissive ghost tapping vs strict anti-mash miss penalty', () => {
+    const permissive = new JudgementEngine({ laneCount: 4, preset: 'standard', tailMode: 'lenient' });
+    permissive.setGhostTapping(true);
+    permissive.loadNotes([{ id: 't1', type: 'tap', lane: 0, timeMs: 1000, endTimeMs: 1000, beatIndex: 0 }]);
+    expect(permissive.handlePress(1, 500)).toBeNull();
+    expect(permissive.getTotalJudgements()).toBe(0);
+
+    const strictAntiMash = new JudgementEngine({ laneCount: 4, preset: 'standard', tailMode: 'lenient' });
+    strictAntiMash.setGhostTapping(false);
+    strictAntiMash.setFailConfig({ condition: 'hp_bar' });
+    strictAntiMash.loadNotes([{ id: 't1', type: 'tap', lane: 0, timeMs: 1000, endTimeMs: 1000, beatIndex: 0 }]);
+    expect(strictAntiMash.handlePress(1, 500)).toBe('miss');
+    expect(strictAntiMash.getJudgementCounts().miss).toBe(1);
+    expect(strictAntiMash.getHp()).toBeLessThan(100);
+  });
 });

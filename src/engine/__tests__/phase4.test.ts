@@ -170,4 +170,65 @@ describe('Phase 4: Analytics & Ramp Controller', () => {
     const bad = parseAndValidateImportedHistory('not json');
     expect(bad.ok).toBe(false);
   });
+
+  it('recommends targeted 3-minute Fix My Weak Spot drills from recent history', async () => {
+    const { recommendWeakSpotDrill } = await import('../weakSpot.ts');
+
+    // Empty history -> baseline calibration drill (180s)
+    const empty = recommendWeakSpotDrill([], DEFAULT_DRILL_CONFIG);
+    expect(empty.config.lengthSeconds).toBe(180);
+
+    // High LN drop rate -> targets inverse_ln
+    const lnHistory: DrillHistoryEntry[] = [
+      {
+        id: 'ln-1',
+        timestamp: 1,
+        trainingMode: 'timed',
+        keyMode: '4K',
+        patternType: 'ln_hybrids',
+        bpm: 130,
+        peakBpmReached: 130,
+        subdivision: 8,
+        holdRatio: 0.4,
+        mirror: false,
+        seed: 's',
+        accuracy: 88,
+        grade: 'B',
+        unstableRate: 120,
+        meanOffsetMs: 0,
+        maxCombo: 20,
+        lnDropRatePct: 25,
+        configSnapshot: DEFAULT_DRILL_CONFIG,
+      },
+    ];
+    const lnRec = recommendWeakSpotDrill(lnHistory, DEFAULT_DRILL_CONFIG);
+    expect(lnRec.config.patternType).toBe('inverse_ln');
+    expect(lnRec.config.lengthSeconds).toBe(180);
+
+    // High chord spread -> targets chordjacks
+    const chordHistory: DrillHistoryEntry[] = [
+      {
+        id: 'c-1',
+        timestamp: 2,
+        trainingMode: 'timed',
+        keyMode: '4K',
+        patternType: 'jumpstreams',
+        bpm: 140,
+        peakBpmReached: 140,
+        subdivision: 16,
+        holdRatio: 0,
+        mirror: false,
+        seed: 's',
+        accuracy: 93,
+        grade: 'A',
+        unstableRate: 100,
+        meanOffsetMs: 0,
+        maxCombo: 40,
+        chordAvgSpreadMs: 28,
+        configSnapshot: DEFAULT_DRILL_CONFIG,
+      },
+    ];
+    const chordRec = recommendWeakSpotDrill(chordHistory, DEFAULT_DRILL_CONFIG);
+    expect(chordRec.config.patternType).toBe('chordjacks');
+  });
 });

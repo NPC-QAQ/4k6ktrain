@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { X, TrendingUp, Download, Upload, Trash2, Trophy, Play } from 'lucide-react';
+import { X, TrendingUp, Download, Upload, Trash2, Trophy, Play, Crosshair } from 'lucide-react';
 import {
   getPatternLabel,
   type DrillConfig,
@@ -12,10 +12,13 @@ import {
   exportHistoryJson,
   parseAndValidateImportedHistory,
 } from '../engine/history.ts';
+import { recommendWeakSpotDrill } from '../engine/weakSpot.ts';
 
 interface ProgressModalProps {
   isOpen: boolean;
   history: readonly DrillHistoryEntry[];
+  currentConfig: DrillConfig;
+  onStartDrill: (config: DrillConfig) => void;
   onImportHistory: (entries: DrillHistoryEntry[]) => void;
   onLoadConfig: (config: DrillConfig) => void;
   onClearHistory: () => void;
@@ -90,6 +93,8 @@ function TrendSvg({
 export function ProgressModal({
   isOpen,
   history,
+  currentConfig,
+  onStartDrill,
   onImportHistory,
   onLoadConfig,
   onClearHistory,
@@ -116,6 +121,7 @@ export function ProgressModal({
   const urValues = filtered.map((h) => h.unstableRate);
   const bpmValues = filtered.map((h) => h.peakBpmReached || h.bpm);
   const pbs = computePatternPersonalBests(history, keyFilter);
+  const weakSpot = recommendWeakSpotDrill(history, currentConfig);
 
   const handleExport = () => {
     const json = exportHistoryJson(history);
@@ -248,6 +254,28 @@ export function ProgressModal({
               </select>
             </div>
             {importStatus && <span className="text-xs font-mono text-cyan-300">{importStatus}</span>}
+          </div>
+
+          {/* Fix My Weak Spot Card */}
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/40 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                <Crosshair className="w-3.5 h-3.5" />
+                Fix My Weak Spot · {weakSpot.focusLabel}
+              </div>
+              <p className="text-xs text-slate-300 mt-0.5">{weakSpot.reason}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onStartDrill(weakSpot.config);
+                onClose();
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shrink-0"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              Launch 3-Min Drill
+            </button>
           </div>
 
           {/* Trend Charts */}

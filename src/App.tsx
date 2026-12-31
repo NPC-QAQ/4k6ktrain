@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   ListMusic,
   FileMusic,
+  Award,
 } from 'lucide-react';
 import { AudioClock } from './engine/audio.ts';
 import { InputManager } from './engine/input.ts';
@@ -18,15 +19,29 @@ import { SessionController } from './engine/sessionController.ts';
 import { parseOsuChart } from './engine/parsers/osuParser.ts';
 import { parseSmChart } from './engine/parsers/smParser.ts';
 import type { ImportedChart } from './engine/parsers/types.ts';
+import { evaluateDanClear, type DanCourse } from './engine/danCourses.ts';
+import { recommendWeakSpotDrill } from './engine/weakSpot.ts';
+import {
+  buildAccuracyTimeline,
+  buildReplayKey,
+  computePbPaceDelta,
+  loadPbReplay,
+  savePbReplayIfBetter,
+  type ReplayEvent,
+  type SavedReplay,
+} from './engine/replay.ts';
 import {
   appendDrillHistory,
   clearDrillHistory,
+  loadDanClears,
   loadDrillHistory,
   loadPersistedSettings,
   loadPlaylists,
+  recordDanClear,
   saveCustomPlaylists,
   saveDrillHistory,
   savePersistedSettings,
+  type DanClearRecord,
 } from './engine/storage.ts';
 import { PlayfieldCanvas, type PlayfieldHudRef } from './components/PlayfieldCanvas.tsx';
 import { ConfigDrawer } from './components/ConfigDrawer.tsx';
@@ -35,8 +50,10 @@ import { CalibrationModal } from './components/CalibrationModal.tsx';
 import { ResultsModal } from './components/ResultsModal.tsx';
 import { ProgressModal } from './components/ProgressModal.tsx';
 import { PlaylistModal } from './components/PlaylistModal.tsx';
+import { DanModal } from './components/DanModal.tsx';
 import { ImportChartModal } from './components/ImportChartModal.tsx';
 import { ChartLoopBar, type ChartLoopSettings } from './components/ChartLoopBar.tsx';
+import { ReplayControlBar } from './components/ReplayControlBar.tsx';
 import { KeyboardTesterModal } from './components/KeyboardTesterModal.tsx';
 import {
   getPatternLabel,
@@ -44,6 +61,7 @@ import {
   type DrillConfig,
   type DrillHistoryEntry,
   type DrillResult,
+  type GamepadBindsConfig,
   type GameplaySettings,
   type HitsoundPack,
   type KeybindsConfig,
@@ -66,12 +84,14 @@ export default function App() {
   const initial = initialRef.current;
 
   const [keybinds, setKeybinds] = useState<KeybindsConfig>(initial.keybinds);
+  const [gamepadBinds, setGamepadBinds] = useState<GamepadBindsConfig>(initial.gamepadBinds);
   const [audio, setAudio] = useState<AudioSettings>(initial.audio);
   const [visual, setVisual] = useState<VisualSettings>(initial.visual);
   const [gameplay, setGameplay] = useState<GameplaySettings>(initial.gameplay);
   const [drillConfig, setDrillConfig] = useState<DrillConfig>(initial.drillConfig);
   const [history, setHistory] = useState<DrillHistoryEntry[]>(() => loadDrillHistory());
   const [playlists, setPlaylists] = useState<WarmupPlaylist[]>(() => loadPlaylists());
+  const [danClears, setDanClears] = useState<Record<string, DanClearRecord>>(() => loadDanClears());
 
   // Imported chart & A-B loop state
   const [importedChart, setImportedChart] = useState<ImportedChart | null>(null);
@@ -84,8 +104,21 @@ export default function App() {
     targetAccPct: 95,
   });
 
-  // Active playlist execution state
+  // Active playlist / Dan execution state
   const activePlaylistRef = useRef<{ playlist: WarmupPlaylist; stageIdx: number } | null>(null);
+  const activeDanRef = useRef<{ course: DanCourse; stageIdx: number; accSum: number } | null>(null);
+
+  // Replay recording & slow-mo playback state
+  const replayEventsRef = useRef<ReplayEvent[]>([]);
+  const lastRunReplayRef = useRef<SavedReplay | null>(null);
+  const activePbTimelineRef = useRef<SavedReplay['accuracyTimeline'] | null>(null);
+  const [replayActive, setReplayActive] = useState(false);
+  const [replayPaused, setReplayPaused] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState(1.0);
+  const [replayTimeMs, setReplayTimeMs] = useState(0);
+  const [replayDurationMs, setReplayDurationMs] = useState(10000);
+  const replayEventCursorRef = useRef(0);
+  const replayTimeRef = useRef(0);
 
   const [configOpen, setConfigOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -94,6 +127,7 @@ export default function App() {
   const [calibrationOpen, setCalibrationOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   const [playlistOpen, setPlaylistOpen] = useState(false);
+  const [danOpen, setDanOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [keyboardTestOpen, setKeyboardTestOpen] = useState(false);
   const [latestResult, setLatestResult] = useState<DrillResult | null>(null);
@@ -191,6 +225,76 @@ export default function App() {
       onComplete: (result) => {
         setHistory((prev) => appendDrillHistory(prev, result));
 
+        // Save replay in memory & persist PB replay if better
+        const replayKey = buildReplayKey({
+          keyMode: result.keyMode,
+          patternType: result.patternType,
+          seed: result.seed,
+          chartTitle: result.chartTitle,
+          rate: result.rate,
+        });
+        const replayObj: SavedReplay = {
+          key: replayKey,
+          savedAt: Date.now(),
+          accuracy: result.accuracy,
+          events: [...replayEventsRef.current],
+          accuracyTimeline: buildAccuracyTimeline(result.hitLog),
+          configSnapshot: result.configSnapshot,
+        };
+        lastRunReplayRef.current = replayObj;
+        savePbReplayIfBetter(replayObj);
+
+        // Check Dan course progression
+        const danState = activeDanRef.current;
+        if (danState) {
+          const nextAccSum = danState.accSum + result.accuracy;
+          const nextIdx = danState.stageIdx + 1;
+          if (!result.failed && nextIdx < danState.course.stages.length) {
+            activeDanRef.current = { course: danState.course, stageIdx: nextIdx, accSum: nextAccSum };
+            const st = danState.course.stages[nextIdx];
+            setTimeout(() => {
+              const cfg: DrillConfig = {
+                ...latestConfigRef.current,
+                trainingMode: 'timed',
+                keyMode: danState.course.keyMode,
+                patternType: st.patternType,
+                bpm: st.bpm,
+                lengthUnit: 'seconds',
+                lengthSeconds: st.durationSeconds,
+                subdivision: st.subdivision,
+                holdRatio: st.holdRatio,
+                seed: st.seed,
+                failCondition: 'hp_bar',
+                autoRestartOnFail: false,
+              };
+              replayEventsRef.current = [];
+              inputRef.current?.resetKpsStats();
+              session.start(cfg);
+              hudRef.current.isPlaying = true;
+              hudRef.current.isPaused = false;
+              hudRef.current.bannerText = `${danState.course.name} · Stage ${nextIdx + 1}/4 (${st.label})`;
+              setIsPlaying(true);
+              setIsPaused(false);
+            }, 900);
+            return;
+          }
+          const avgAcc = nextAccSum / (danState.stageIdx + 1);
+          const evalRes = evaluateDanClear({
+            accuracy: avgAcc,
+            failed: Boolean(result.failed),
+            stagesCompleted: result.failed ? danState.stageIdx : danState.stageIdx + 1,
+            totalStages: danState.course.stages.length,
+            clearAccuracyPct: danState.course.clearAccuracyPct,
+          });
+          if (evalRes.cleared) {
+            setDanClears((prev) => recordDanClear(prev, danState.course.id, avgAcc));
+            showToast(`${danState.course.name} CLEARED! (${avgAcc.toFixed(2)}%)`, 3200);
+          } else {
+            showToast(`${danState.course.name} FAILED: ${evalRes.reason ?? ''}`, 3200);
+          }
+          activeDanRef.current = null;
+        }
+
         // Check if running a multi-stage Warmup Playlist
         const plState = activePlaylistRef.current;
         if (plState && !result.failed && plState.stageIdx + 1 < plState.playlist.stages.length) {
@@ -208,6 +312,7 @@ export default function App() {
         hudRef.current.bannerText = null;
         hudRef.current.progressRatio = null;
         hudRef.current.rampLabel = null;
+        hudRef.current.pbPaceDelta = null;
         setIsPlaying(false);
         setIsPaused(false);
         setLatestResult(result);
@@ -225,6 +330,14 @@ export default function App() {
       hudRef.current.bannerText = snap.bannerText;
       hudRef.current.progressRatio = snap.progressRatio;
       hudRef.current.rampLabel = snap.rampLabel;
+      hudRef.current.pbPaceDelta =
+        snap.isPlaying && activePbTimelineRef.current
+          ? computePbPaceDelta(
+              judgementRef.current.getAccuracy(),
+              songTimeMs,
+              activePbTimelineRef.current
+            )
+          : null;
 
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (hudRef.current.toastText && now >= toastClearAtRef.current) {
@@ -238,12 +351,14 @@ export default function App() {
       enabled: true,
       onLanePress: (ev) => {
         if (session.getIsPlaying() && !session.getIsPaused()) {
+          replayEventsRef.current.push({ timeMs: ev.songTimeMs, lane: ev.lane, type: 'down' });
           judgementRef.current.handlePress(ev.lane, ev.songTimeMs);
           clock.triggerHitsound();
         }
       },
       onLaneRelease: (ev) => {
         if (session.getIsPlaying() && !session.getIsPaused()) {
+          replayEventsRef.current.push({ timeMs: ev.songTimeMs, lane: ev.lane, type: 'up' });
           const relJudge = judgementRef.current.handleRelease(ev.lane, ev.songTimeMs);
           if (relJudge !== null && relJudge !== 'miss') {
             clock.triggerLnReleaseTick();
@@ -267,14 +382,15 @@ export default function App() {
   // Persist settings to localStorage whenever they change
   useEffect(() => {
     savePersistedSettings({
-      version: 2,
+      version: 3,
       keybinds,
+      gamepadBinds,
       audio,
       visual,
       gameplay,
       drillConfig,
     });
-  }, [keybinds, audio, visual, gameplay, drillConfig]);
+  }, [keybinds, gamepadBinds, audio, visual, gameplay, drillConfig]);
 
   // Sync audio settings to AudioClock
   useEffect(() => {
@@ -296,12 +412,18 @@ export default function App() {
     judgementRef.current.setPreset(gameplay.judgementPreset);
     judgementRef.current.setCustomWindows(gameplay.customWindows);
     judgementRef.current.setTailMode(gameplay.tailReleaseMode);
+    judgementRef.current.setGhostTapping(gameplay.ghostTapping);
     judgementRef.current.setLaneCount(drillConfig.keyMode === '4K' ? 4 : 6);
     judgementRef.current.setFailConfig({
       condition: drillConfig.failCondition,
       accuracyFloorPct: drillConfig.accuracyFloorPct,
     });
-  }, [gameplay, drillConfig.keyMode, drillConfig.failCondition, drillConfig.accuracyFloorPct]);
+  }, [
+    gameplay,
+    drillConfig.keyMode,
+    drillConfig.failCondition,
+    drillConfig.accuracyFloorPct,
+  ]);
 
   // Sync keybinds & modal gating to InputManager
   const anyModalOpen =
@@ -309,6 +431,7 @@ export default function App() {
     calibrationOpen ||
     progressOpen ||
     playlistOpen ||
+    danOpen ||
     importOpen ||
     keyboardTestOpen ||
     latestResult !== null;
@@ -340,14 +463,27 @@ export default function App() {
       const session = sessionRef.current;
       if (!session) return;
       activePlaylistRef.current = null;
+      activeDanRef.current = null;
+      setReplayActive(false);
       setLatestResult(null);
       setSettingsOpen(false);
       setProgressOpen(false);
       setPlaylistOpen(false);
+      setDanOpen(false);
       setImportOpen(false);
       setCalibrationOpen(false);
       setKeyboardTestOpen(false);
+      replayEventsRef.current = [];
       inputRef.current?.resetKpsStats();
+
+      const pbKey = buildReplayKey({
+        keyMode: importedChart && !overrideConfig ? importedChart.keyMode : (overrideConfig ?? drillConfig).keyMode,
+        patternType: (overrideConfig ?? drillConfig).patternType,
+        seed: (overrideConfig ?? drillConfig).seed,
+        chartTitle: importedChart && !overrideConfig ? importedChart.title : undefined,
+        rate: importedChart && !overrideConfig ? loopSettings.rate : undefined,
+      });
+      activePbTimelineRef.current = loadPbReplay(pbKey)?.accuracyTimeline ?? null;
 
       if (importedChart && !overrideConfig) {
         judgementRef.current.setLaneCount(importedChart.laneCount);
@@ -370,6 +506,101 @@ export default function App() {
     },
     [drillConfig, importedChart, loopSettings]
   );
+
+  const handleStartDan = useCallback(
+    (course: DanCourse) => {
+      const session = sessionRef.current;
+      if (!session) return;
+      setImportedChart(null);
+      setReplayActive(false);
+      activePlaylistRef.current = null;
+      activeDanRef.current = { course, stageIdx: 0, accSum: 0 };
+      const st = course.stages[0];
+      const cfg: DrillConfig = {
+        ...drillConfig,
+        trainingMode: 'timed',
+        keyMode: course.keyMode,
+        patternType: st.patternType,
+        bpm: st.bpm,
+        lengthUnit: 'seconds',
+        lengthSeconds: st.durationSeconds,
+        subdivision: st.subdivision,
+        holdRatio: st.holdRatio,
+        seed: st.seed,
+        failCondition: 'hp_bar',
+        autoRestartOnFail: false,
+      };
+      replayEventsRef.current = [];
+      inputRef.current?.resetKpsStats();
+      inputRef.current?.setKeyMode(cfg.keyMode);
+      judgementRef.current.setLaneCount(cfg.keyMode === '4K' ? 4 : 6);
+      setDrillConfig(cfg);
+      session.start(cfg);
+      hudRef.current.isPlaying = true;
+      hudRef.current.isPaused = false;
+      hudRef.current.bannerText = `${course.name} · Stage 1/4 (${st.label})`;
+      setIsPlaying(true);
+      setIsPaused(false);
+    },
+    [drillConfig]
+  );
+
+  // Deterministic slow-mo replay loop
+  useEffect(() => {
+    if (!replayActive || !lastRunReplayRef.current) return;
+    const replay = lastRunReplayRef.current;
+    let raf = 0;
+    let lastWall = performance.now();
+
+    const step = () => {
+      const now = performance.now();
+      const dt = Math.min(100, now - lastWall);
+      lastWall = now;
+
+      if (!replayPaused) {
+        replayTimeRef.current = Math.min(replayDurationMs, replayTimeRef.current + dt * replaySpeed);
+        const curT = replayTimeRef.current;
+        setReplayTimeMs(curT);
+        judgementRef.current.update(curT);
+
+        while (
+          replayEventCursorRef.current < replay.events.length &&
+          replay.events[replayEventCursorRef.current].timeMs <= curT
+        ) {
+          const ev = replay.events[replayEventCursorRef.current++];
+          if (ev.type === 'down') judgementRef.current.handlePress(ev.lane, ev.timeMs);
+          else judgementRef.current.handleRelease(ev.lane, ev.timeMs);
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [replayActive, replayPaused, replaySpeed, replayDurationMs]);
+
+  const handleWatchReplay = useCallback(() => {
+    const replay = lastRunReplayRef.current;
+    const session = sessionRef.current;
+    if (!replay || !session) return;
+    setLatestResult(null);
+    session.start(replay.configSnapshot);
+    clockRef.current?.stop();
+    replayTimeRef.current = 0;
+    replayEventCursorRef.current = 0;
+    setReplayTimeMs(0);
+    setReplayDurationMs(Math.max(5000, latestResult?.durationMs ?? 15000));
+    setReplayPaused(false);
+    setReplaySpeed(1.0);
+    setReplayActive(true);
+    hudRef.current.isPlaying = false;
+    hudRef.current.isPaused = false;
+  }, [latestResult]);
+
+  const handleFixWeakSpot = useCallback(() => {
+    const rec = recommendWeakSpotDrill(history, drillConfig);
+    showToast(`Weak Spot: ${rec.focusLabel}`, 2500);
+    startDrill(rec.config);
+  }, [history, drillConfig, showToast, startDrill]);
 
   const runPlaylist = useCallback(
     (playlist: WarmupPlaylist) => {
@@ -653,6 +884,16 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setDanOpen(true)}
+                className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
+                title="Dan / Grade Courses"
+                aria-label="Open Dan courses"
+              >
+                <Award className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden lg:inline">Dan</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setPlaylistOpen(true)}
                 className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
                 title="Warmup Playlists"
@@ -745,6 +986,38 @@ export default function App() {
         />
       )}
 
+      {/* Replay Slow-Mo Control Bar */}
+      {replayActive && (
+        <ReplayControlBar
+          isPaused={replayPaused}
+          speed={replaySpeed}
+          currentTimeMs={replayTimeMs}
+          durationMs={replayDurationMs}
+          onTogglePause={() => setReplayPaused((p) => !p)}
+          onChangeSpeed={setReplaySpeed}
+          onScrub={(t) => {
+            replayTimeRef.current = t;
+            setReplayTimeMs(t);
+            const replay = lastRunReplayRef.current;
+            if (replay) {
+              sessionRef.current?.start(replay.configSnapshot);
+              clockRef.current?.stop();
+              replayEventCursorRef.current = 0;
+              while (
+                replayEventCursorRef.current < replay.events.length &&
+                replay.events[replayEventCursorRef.current].timeMs <= t
+              ) {
+                const ev = replay.events[replayEventCursorRef.current++];
+                if (ev.type === 'down') judgementRef.current.handlePress(ev.lane, ev.timeMs);
+                else judgementRef.current.handleRelease(ev.lane, ev.timeMs);
+              }
+              judgementRef.current.update(t);
+            }
+          }}
+          onExit={() => setReplayActive(false)}
+        />
+      )}
+
       {/* Main Studio Area */}
       <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <ConfigDrawer
@@ -755,6 +1028,7 @@ export default function App() {
           onToggleOpen={() => setConfigOpen((o) => !o)}
           onChange={setDrillConfig}
           onChangeVisual={setVisual}
+          onFixWeakSpot={handleFixWeakSpot}
         />
 
         <main className="flex-1 min-w-0 min-h-0 relative">
@@ -764,6 +1038,7 @@ export default function App() {
             judgementEngine={judgementRef.current}
             keyMode={drillConfig.keyMode}
             keybinds={keybinds}
+            gamepadBinds={gamepadBinds}
             visual={visual}
             onChangeVisual={setVisual}
             modalOpen={anyModalOpen}
@@ -788,6 +1063,8 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         keybinds={keybinds}
         onChangeKeybinds={setKeybinds}
+        gamepadBinds={gamepadBinds}
+        onChangeGamepadBinds={setGamepadBinds}
         audio={audio}
         onChangeAudio={setAudio}
         visual={visual}
@@ -817,6 +1094,13 @@ export default function App() {
         onClose={() => setPlaylistOpen(false)}
       />
 
+      <DanModal
+        isOpen={danOpen}
+        clears={danClears}
+        onStartDan={handleStartDan}
+        onClose={() => setDanOpen(false)}
+      />
+
       <ImportChartModal
         isOpen={importOpen}
         onImportChart={handleLoadImportedChart}
@@ -833,6 +1117,8 @@ export default function App() {
       <ResultsModal
         result={latestResult}
         keybinds={keybinds}
+        canWatchReplay={lastRunReplayRef.current !== null && lastRunReplayRef.current.events.length > 0}
+        onWatchReplay={handleWatchReplay}
         onRetrySameSeed={handleRetrySameSeed}
         onMirrorRetry={handleMirrorRetry}
         onPlusFiveBpm={handlePlusFiveBpm}
@@ -842,6 +1128,8 @@ export default function App() {
       <ProgressModal
         isOpen={progressOpen}
         history={history}
+        currentConfig={drillConfig}
+        onStartDrill={startDrill}
         onImportHistory={(entries) => {
           const merged = [...entries, ...history].slice(0, 250);
           setHistory(merged);

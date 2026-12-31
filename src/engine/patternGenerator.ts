@@ -24,6 +24,7 @@ const BASE_PATTERNS: readonly BasePatternType[] = [
   'minijacks',
   'ln_hybrids',
   'inverse_ln',
+  'polyrhythms',
 ];
 
 function getStepsPerBeat(subdivision: Subdivision): number {
@@ -362,6 +363,42 @@ export class PatternStreamGenerator {
     const mirror = this.config.mirror;
 
     const notes: ChartNote[] = [];
+
+    // Polyrhythms: 1/3 triplet phrases, 2:1 swing/shuffle, or 3:2 / 4:3 cross-hand polyrhythms
+    if (this.config.patternType === 'polyrhythms') {
+      const totalBeats = Math.max(1, Math.round(measures * 4));
+      for (let b = 0; b < totalBeats; b++) {
+        const beatStartMs = startTimeMs + b * beatMs;
+        const polyMode = (b >> 2) % 3; // rotate every measure: 3:2, 4:3, swing triplets
+
+        const placeAt = (subBeat: number, hand: 'left' | 'right') => {
+          const timeMs = beatStartMs + subBeat * beatMs;
+          const beatIndex = beatOffset + b + subBeat;
+          const pool = (hand === 'left' ? this.hands.left : this.hands.right).filter((l) =>
+            this.isLaneEligible(l, timeMs)
+          );
+          if (pool.length === 0) return;
+          const lane = this.pickBiasedLane(pool);
+          notes.push(this.emitNote(lane, timeMs, beatIndex, null, mirror));
+        };
+
+        if (polyMode === 0) {
+          // 3:2 cross-hand polyrhythm (left hand triplets, right hand 8ths)
+          for (let i = 0; i < 3; i++) placeAt(i / 3, 'left');
+          for (let i = 0; i < 2; i++) placeAt(i / 2, 'right');
+        } else if (polyMode === 1) {
+          // 4:3 cross-hand polyrhythm
+          for (let i = 0; i < 4; i++) placeAt(i / 4, 'left');
+          for (let i = 0; i < 3; i++) placeAt(i / 3, 'right');
+        } else {
+          // Swing / shuffle triplets (0, 2/3) alternating hands
+          placeAt(0, b % 2 === 0 ? 'left' : 'right');
+          placeAt(2 / 3, b % 2 === 0 ? 'right' : 'left');
+        }
+      }
+      notes.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+      return notes;
+    }
 
     for (let step = 0; step < totalSteps; step++) {
       const timeMs = startTimeMs + step * stepMs;

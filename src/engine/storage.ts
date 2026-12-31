@@ -4,6 +4,7 @@ import {
   DEFAULT_CUSTOM_LANE_COLORS,
   DEFAULT_CUSTOM_WINDOWS,
   DEFAULT_DRILL_CONFIG,
+  DEFAULT_GAMEPAD_BINDS,
   DEFAULT_GAMEPLAY_SETTINGS,
   DEFAULT_KEYBINDS,
   DEFAULT_PATTERN_WEIGHTS,
@@ -19,8 +20,9 @@ import {
 const SETTINGS_KEY = 'vsrg_trainer_v1_settings';
 const HISTORY_KEY = 'vsrg_trainer_v1_history';
 const PLAYLISTS_KEY = 'vsrg_trainer_v1_playlists';
+const DAN_CLEARS_KEY = 'vsrg_trainer_v1_dan_clears';
 const MAX_HISTORY_ENTRIES = 250;
-const CURRENT_VERSION = 2;
+const CURRENT_VERSION = 3;
 
 export function getDefaultPersistedSettings(): PersistedSettings {
   return {
@@ -28,6 +30,10 @@ export function getDefaultPersistedSettings(): PersistedSettings {
     keybinds: {
       '4K': [...DEFAULT_KEYBINDS['4K']] as [string, string, string, string],
       '6K': [...DEFAULT_KEYBINDS['6K']] as [string, string, string, string, string, string],
+    },
+    gamepadBinds: {
+      '4K': [...DEFAULT_GAMEPAD_BINDS['4K']] as [number, number, number, number],
+      '6K': [...DEFAULT_GAMEPAD_BINDS['6K']] as [number, number, number, number, number, number],
     },
     audio: { ...DEFAULT_AUDIO_SETTINGS },
     visual: {
@@ -76,6 +82,15 @@ export function loadPersistedSettings(): PersistedSettings {
         typeof rawVisual.showKpsOverlay === 'boolean'
           ? rawVisual.showKpsOverlay
           : fallback.visual.showKpsOverlay,
+      readingMod:
+        rawVisual.readingMod === 'fade_in' || rawVisual.readingMod === 'fade_out'
+          ? rawVisual.readingMod
+          : 'none',
+      scrollMode: rawVisual.scrollMode === 'bpm_linked' ? 'bpm_linked' : 'constant',
+      hitPositionGhosts:
+        typeof rawVisual.hitPositionGhosts === 'boolean'
+          ? rawVisual.hitPositionGhosts
+          : fallback.visual.hitPositionGhosts,
       noteColorMode: rawVisual.noteColorMode === 'snap' ? 'snap' : 'lane',
       laneColorPreset:
         rawVisual.laneColorPreset &&
@@ -143,6 +158,10 @@ export function loadPersistedSettings(): PersistedSettings {
     const gameplay: PersistedSettings['gameplay'] = {
       ...fallback.gameplay,
       ...rawGameplay,
+      ghostTapping:
+        typeof rawGameplay.ghostTapping === 'boolean'
+          ? rawGameplay.ghostTapping
+          : fallback.gameplay.ghostTapping,
       customWindows: {
         marvelous: clampNum(
           rawGameplay.customWindows?.marvelous,
@@ -189,6 +208,16 @@ export function loadPersistedSettings(): PersistedSettings {
             ? (parsed.keybinds['6K'] as [string, string, string, string, string, string])
             : fallback.keybinds['6K'],
       },
+      gamepadBinds: {
+        '4K':
+          Array.isArray(parsed.gamepadBinds?.['4K']) && parsed.gamepadBinds['4K'].length === 4
+            ? (parsed.gamepadBinds['4K'] as [number, number, number, number])
+            : fallback.gamepadBinds['4K'],
+        '6K':
+          Array.isArray(parsed.gamepadBinds?.['6K']) && parsed.gamepadBinds['6K'].length === 6
+            ? (parsed.gamepadBinds['6K'] as [number, number, number, number, number, number])
+            : fallback.gamepadBinds['6K'],
+      },
       audio,
       visual,
       gameplay,
@@ -206,6 +235,18 @@ export function loadPersistedSettings(): PersistedSettings {
           typeof rawDrill.autoRestartOnFail === 'boolean'
             ? rawDrill.autoRestartOnFail
             : fallback.drillConfig.autoRestartOnFail,
+        adaptiveMinBpm: clampNum(
+          rawDrill.adaptiveMinBpm,
+          60,
+          240,
+          fallback.drillConfig.adaptiveMinBpm
+        ),
+        adaptiveMaxBpm: clampNum(
+          rawDrill.adaptiveMaxBpm,
+          80,
+          260,
+          fallback.drillConfig.adaptiveMaxBpm
+        ),
         patternWeights: {
           ...fallback.drillConfig.patternWeights,
           ...(rawDrill.patternWeights ?? {}),
@@ -318,6 +359,46 @@ export function saveCustomPlaylists(allPlaylists: readonly WarmupPlaylist[]): vo
   } catch {
     // Ignore quota errors
   }
+}
+
+export interface DanClearRecord {
+  clearedAt: number;
+  bestAccuracy: number;
+}
+
+export function loadDanClears(): Record<string, DanClearRecord> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(DAN_CLEARS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, DanClearRecord>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordDanClear(
+  existing: Record<string, DanClearRecord>,
+  danId: string,
+  accuracy: number
+): Record<string, DanClearRecord> {
+  const prev = existing[danId];
+  const next: Record<string, DanClearRecord> = {
+    ...existing,
+    [danId]: {
+      clearedAt: Date.now(),
+      bestAccuracy: prev ? Math.max(prev.bestAccuracy, accuracy) : accuracy,
+    },
+  };
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.setItem(DAN_CLEARS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return next;
 }
 
 export interface PersonalBests {

@@ -45,6 +45,7 @@ export interface PlayfieldRenderState {
     peakKps: number;
     totalPresses: number;
   };
+  pbPaceDelta?: number | null;
   perfNowMs: number;
 }
 
@@ -194,6 +195,7 @@ export function renderPlayfield(
     barDrag,
     trackWidthDrag,
     kpsSnapshot,
+    pbPaceDelta,
     perfNowMs,
   } = state;
 
@@ -236,7 +238,11 @@ export function renderPlayfield(
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
 
-  const scrollWindowMs = Math.max(300, Math.min(1200, visual.scrollWindowMs));
+  const baseScrollWindowMs = Math.max(300, Math.min(1200, visual.scrollWindowMs));
+  const scrollWindowMs =
+    visual.scrollMode === 'bpm_linked'
+      ? Math.max(220, Math.min(1600, baseScrollWindowMs * (120 / Math.max(40, bpm))))
+      : baseScrollWindowMs;
   const timeToY = (targetMs: number): number => {
     const norm = (targetMs - songTimeMs) / scrollWindowMs;
     return isDownscroll
@@ -453,10 +459,24 @@ export function renderPlayfield(
       ctx.restore();
     }
 
-    // Draw note head
+    // Draw note head (applying readingMod fade-in / fade-out alpha)
+    let readingAlpha = 1;
+    if (!isHolding && !isDroppedOrMissed) {
+      const norm = (n.timeMs - songTimeMs) / scrollWindowMs;
+      if (visual.readingMod === 'fade_in') {
+        if (norm >= 0.85) readingAlpha = 0;
+        else if (norm > 0.45) readingAlpha = (0.85 - norm) / 0.4;
+      } else if (visual.readingMod === 'fade_out') {
+        if (norm <= 0.12) readingAlpha = 0;
+        else if (norm < 0.5) readingAlpha = (norm - 0.12) / 0.38;
+      }
+    }
+
     ctx.save();
     if (isDroppedOrMissed) {
       ctx.globalAlpha = 0.35;
+    } else if (readingAlpha < 1) {
+      ctx.globalAlpha = Math.max(0.02, readingAlpha);
     }
     const drawColor = isDroppedOrMissed ? '#64748b' : color;
     if (visual.noteStyle === 'bars') {
@@ -503,6 +523,38 @@ export function renderPlayfield(
       drawArrowNote(ctx, cx, headY, arrowSizeBase, lane, laneCount, drawColor, false);
     }
     ctx.restore();
+  }
+
+  // Hit-Position Ghosts (faint 220ms outline flashing at exact hit Y-position)
+  if (visual.hitPositionGhosts) {
+    const ghosts = judgement.getHitGhosts(perfNowMs);
+    for (const g of ghosts) {
+      const age = perfNowMs - g.perfTimeMs;
+      if (age < 0 || age > 220 || g.lane < 0 || g.lane >= laneCount) continue;
+      const alpha = Math.max(0, (1 - age / 220) * 0.65);
+      const normAtHit = (g.noteTimeMs - g.hitTimeMs) / scrollWindowMs;
+      const gy = isDownscroll
+        ? receptorY - normAtHit * scrollSpanPx
+        : receptorY + normAtHit * scrollSpanPx;
+      const gx = fieldLeft + g.lane * laneWidth;
+      const gcx = gx + laneWidth / 2;
+      const gColor = visual.noteColorMode === 'snap' ? getSnapColor(g.beatIndex) : laneColors[g.lane];
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = gColor;
+      ctx.lineWidth = 2;
+      if (visual.noteStyle === 'bars') {
+        drawRoundedRect(ctx, gx + notePadX, gy - noteHeight / 2, laneWidth - notePadX * 2, noteHeight, 4);
+        ctx.stroke();
+      } else if (visual.noteStyle === 'circles') {
+        ctx.beginPath();
+        ctx.arc(gcx, gy, Math.max(8, circleRadiusBase * 0.96), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        drawArrowNote(ctx, gcx, gy, arrowSizeBase, g.lane, laneCount, gColor, true);
+      }
+      ctx.restore();
+    }
   }
 
   // Lane Cover (Hidden / Sudden+)
@@ -639,6 +691,16 @@ export function renderPlayfield(
     ctx.font = `600 ${subLabelFont}px ui-sans-serif, system-ui, sans-serif`;
     ctx.fillStyle = '#64748b';
     ctx.fillText('ACCURACY', layout.accX, layout.accY + accFont + 4);
+
+    if (typeof pbPaceDelta === 'number' && Number.isFinite(pbPaceDelta)) {
+      ctx.font = `700 ${Math.max(10, Math.round(12 * labelScale))}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = pbPaceDelta >= 0 ? '#34d399' : '#fb7185';
+      ctx.fillText(
+        `${pbPaceDelta >= 0 ? '+' : ''}${pbPaceDelta.toFixed(2)}% PB`,
+        layout.accX,
+        layout.accY + accFont + subLabelFont + 8
+      );
+    }
 
     ctx.textAlign = layout.bpmAlign;
     ctx.font = `700 ${bpmFont}px ui-monospace, SFMono-Regular, Menlo, monospace`;
